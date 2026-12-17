@@ -43,7 +43,7 @@ function Widget() {
   const lastPublished = useRef<string | undefined>(undefined);
   const snapshot = serialize(draft), active = p.panelOpen !== false, locked = busy || pending !== undefined;
   const currentCounts = countState?.key === snapshot ? countState : undefined;
-  const counting = !currentCounts, fault = parsed.error || error || currentCounts?.error;
+  const counting = !currentCounts && !parsed.error, fault = parsed.error || error || currentCounts?.error;
   useEffect(() => { setDraft(parsed.state); setPrefix(parsed.state.rules.contremarque?.prefix ?? ""); setError(""); setPending(undefined); }, [parsed.state, p.panelOpen]);
   useEffect(() => {
     if (!base || !active || parsed.error) return;
@@ -54,11 +54,13 @@ function Widget() {
     return () => { live = false; };
   }, [base, parsed.state, parsed.error, active]);
   useEffect(() => {
-    if (!base || !active || parsed.error) return;
+    // panelOpen controls the Workshop overlay, not data availability. Preview can
+    // render this widget with panelOpen=false, and still needs counts to resolve.
+    if (!base || parsed.error) return;
     let live = true;
     const timer = window.setTimeout(() => { resolveScope(base, draft, LINKS).then(counts).then(result => { if (live) setCountState({ ...result, key: snapshot, error: "" }); }).catch(reason => { if (live) setCountState({ key: snapshot, error: message(reason) }); }); }, 250);
     return () => { live = false; clearTimeout(timer); };
-  }, [base, snapshot, active, parsed.error]);
+  }, [base, snapshot, parsed.error]);
   function close() { setDraft(parsed.state); setPrefix(parsed.state.rules.contremarque?.prefix ?? ""); emitEvent("closeFilters", { parameterUpdates: { panelOpen: false } }); }
   async function apply() {
     if (!base || locked || counting || fault) return;
