@@ -1,43 +1,43 @@
-# Shared Vehicle Management filter center
+# Vehicle Management filter center
 
-Filter controls only; existing Workshop navigation, Grid/Table and Actions stay native. This folder is an independent Git repository. Copy the five runtime files together into a folder in the existing Foundry widget scaffold:
+One filter-only widget inside a native Workshop **modal overlay**. Existing Grid/Table, navigation and Actions stay native. This is an independent Git repository.
 
-```text
-filters.ts       # Client, rules, server-side queries, counts and choices
-main.config.ts   # Widget bindings/events
-main.tsx         # Bar and modal panel, selected through displayMode
-widget.css
-index.html       # Register this entry with the host's widget Vite configuration
-```
+## Production files
 
-Use existing React, OSDK and widget dependencies; there is intentionally no new application scaffold. Ensure the generated SDK includes `VmVehicleManagementMain`, `VehicleManagementByProjectTable1`, and their links `vehicleManagementByProjectTable1s` / `vmVehicleManagementMain`. Supplied user excerpts establish these exact names. Generated SDK typechecking must run in Foundry.
+Copy these five runtime files together into the existing Foundry scaffold and register `index.html` with the host widget Vite setup:
 
-## Workshop setup
+- `filters.ts`: own Foundry client, rule state, queries, choices and counts.
+- `main.config.ts`: Workshop bindings and events.
+- `main.tsx`: unified modal; no separate bar/panel modes.
+- `widget.css`: modal layout, responsive columns and internal scrolling.
+- `index.html`: widget entry.
 
-1. Create a base Main Object Set before user filters. Keep `Tag = Test` here only for testing. Do not bind the existing final filtered population as the base.
-2. Create writable variables for matching Main objects, matching By Project objects, filter state (string, initially empty), modal open (Boolean, initially false), and panel field (string, initially `contremarque`). Initialize matching vehicles to the base population until the first Apply; associate selections only become authoritative after Apply.
-3. Place this widget above the existing display with `displayMode` = `bar`. Place a second instance inside a native **modal overlay**, with `displayMode` = `panel`. Both bind the same base/result/state/open/field variables.
-4. Bind the modal's variable-backed open state to `panelOpen`. Native header/backdrop closing must update that Boolean. This resets panel drafts even if the widget stays mounted.
-5. Enable the widget event parameter updates to those writable variables. `openFilters` sets the field and open state; `filtersApplied` writes rules and both result sets and closes the modal; `closeFilters` closes without applying. If the host requires explicit Set variable actions for parameter updates, configure them using the event's updated values. No Refresh data event is needed for selection changes.
-6. Bind a duplicate native Grid/Table to matching vehicles first. Do not add old fixed/dynamic outputs or project restrictions onto the result. After verification, rewire intended consumers. Their displayed project/status arrays still contain the full vehicle properties; showing only matching associations in native cells requires separate display configuration.
-7. Set the bar's height to Auto with room for chips; use a suitable modal width (about 900 px), bounded host height and internal scrolling. Panel content flows; the parent modal provides the overlay, not an iframe dialog. No native form submission or storage permissions are needed.
-8. Enable Workshop state saving for `filterState` with a stable external ID. Save semantic rules rather than depending solely on a temporary Object Set RID. The bar rebuilds and republishes result sets on mount and when restored semantic state changes. Verify the complete saved-view round trip live.
+Uses existing React/OSDK dependencies and generated `@custom-widget/sdk`. Generated types must include Main and By Project, with links `vehicleManagementByProjectTable1s` and `vmVehicleManagementMain` (confirmed in user SDK excerpts).
 
-## Implemented scope / limits
+## Workshop integration / migration
 
-- Project + current real Status match the same association via server-side pivots. Matching vehicles remain inside the base set. Unrestricted vehicles without a project remain visible. Counts are full-query aggregates before native pagination.
-- IDs, Contremarque, VIN, Step, Silhouette, Energy, Drivetrain, Powertrain, AEE, Program, Platform, ADAS Wave and Regulation use documented scalar fields. Current Usage and detected Configuration are deliberately deferred until their source schemas/temporal rules are available; Main summary fields do not substitute for those requirements.
-- OR values / AND criteria; explicit null sentinel survives JSON round trips. **No value means null/missing, not an empty string.** Empty strings remain separate exact values.
-- Contremarque literal Starts with uses a case-sensitive lexical range. Keyword search uses OSDK term-prefix queries on title, ID, Contremarque and VIN; Enter or Search applies it. Project opens an inline searchable multi-select with Apply projects; it works without a modal binding. The list expands within the widget bounds, so allow Auto height up to about 500 px.
-- Project choices use unique Main.projectConcerned array elements from the vehicle population constrained by other criteria (excluding Project itself). Only that array property is fetched, across all snapshot pages, with per-vehicle deduplication and retained selected zero-result values. No separate Project object or By Project project catalogue is used. Project/Status matching still uses association records.
-- Other facets exclude their own criterion, retain selected absent options, cap at 1,000 buckets, and search scalar fields server-side. Status aliases normalize for display and resolve stored variants before filtering. Combined alias facet counts are omitted where summing would double-count vehicles. Association counts are distinct vehicles where available.
-- No mock data, Action or ontology write. Project choice extraction reads only the project array across the filtered population; other facets use server aggregates. Dynamic addition is limited to supported fields in the category selector.
-- Host acknowledgement is required after Apply. SDK temporary-set creation failures may not surface to the emitter; if the waiting message persists, inspect Network and bindings. No false success is shown.
+1. Place **one instance** inside a native modal, approximately 1000 px wide and 700–780 px high, bounded by the available viewport. Give the widget Flex/fill sizing; its header/footer stay visible while content scrolls.
+2. Bind `baseVehicles` to Main before user filters. Keep `Tag = Test` here during testing only. Do not bind the old final filtered population as the base.
+3. Bind writable variables to `matchingVehicles` (Main Object Set), `matchingAssociations` (By Project Object Set), `filterState` (JSON string, initially empty) and `panelOpen` (Boolean).
+4. Bind the modal's variable-backed open state to `panelOpen`. A native page button opens the modal by setting it true or using Workshop Open overlay. Header/backdrop closure must update that same Boolean, so cancel/reopen discards drafts even when the widget stays mounted.
+5. Enable `filtersApplied` parameter updates for shared state/result sets and `panelOpen`; `closeFilters` updates only `panelOpen`. Do not add an unconditional Close overlay action to every `filtersApplied` event: initial saved-state reconstruction republishes results without closing the modal. Explicit Apply supplies `panelOpen: false`.
+6. Remove the old bar instance, `displayMode`/`panelField` bindings and `openFilters` event configuration. Refresh the published widget config to remove these obsolete entries. Existing base/result/state/open variable names remain valid.
+7. Bind a duplicate native Grid/Table to `matchingVehicles`; initialize that variable to the base until first publication. Do not combine old fixed/dynamic filter outputs with the result. Project/status summary arrays in native vehicle cells remain full properties; showing only matching associations needs separate display configuration.
+8. Enable state saving for `filterState` with a stable external ID. On first opening/restoring a changed applied state, the modal rebuilds results from semantic rules. Draft edits never publish; Apply publishes both sets and closes, Cancel discards. Automatic result rebuilding while the modal is unmounted/never opened is not provided: downstream view restoration outside this modal requires host integration.
+
+## Implemented / pending
+
+- Identity and documented scalar attributes; literal case-sensitive Contremarque prefix; keyword term-prefix search; current real Status and Project matched on the **same association**, with normalized legacy status variants.
+- Project choices are unique values from Main's `projectConcerned` array across all snapshot pages of the other-filtered vehicle population. Only that property is fetched. Selected zero-result values remain visible. No separate Project catalogue.
+- OR values / AND fields, self-excluding facets, explicit null/missing sentinel in JSON, chips, Clear all, draft counts before pagination. Null/missing differs from the empty string.
+- Scalar facets use server aggregates capped at 1,000 buckets with server-side search. Alias counts are omitted if summing would double-count distinct vehicles.
+- Usage and Configuration categories are disabled until effective-date source schemas are supplied. Main summary fields do not substitute for the required history records. No mock data or ontology writes.
+- Host temporary-set errors may not surface to the emitter. If acknowledgement stalls, inspect bindings and Network. Do not automatically retry uncertain publication.
 
 ## Validation
 
-Run `node --test filters.test.mjs` where TypeScript is installed (or set `TYPESCRIPT_PATH` to the compiler). Focused tests cover null/clear semantics, prefix bounds, state validation, aliases, association query construction and retained zero-result choices. Run the external repository's TypeScript/lint checks after copying; no local Foundry build was available.
+Ten focused logic tests: `node --test filters.test.mjs` with TypeScript available, or `TYPESCRIPT_PATH` pointing to its compiler. Syntax checked locally; generated SDK typecheck/lint and live host validation remain external.
 
-Live checks: apply/clear/broaden, no-value plus a named value, cancel/reopen, modal header close/reopen, cross-project mismatch, selected zero-result removal, saved-state restoration/republication, and counts versus native pagination. Permissions and actual link directions need live validation.
+Verify both association predicates, No value plus named values, clear/broaden, search and zero results, chip removal, Apply/Cancel, backdrop/header close then reopen, counts against native pagination, and saved-view restoration. The modal performs no native form submission and requires no extra iframe permissions.
 
-Official references: [parameters and Object Set updates](https://www.palantir.com/docs/foundry/custom-widgets/parameters-and-events), [links and sets](https://palantir.github.io/osdk-ts/sdk/links), [filter predicates](https://palantir.github.io/osdk-ts/sdk/filtering), [Workshop overlays](https://www.palantir.com/docs/foundry/workshop/variable-backed-layouts).
+Official references: [widget parameters](https://www.palantir.com/docs/foundry/custom-widgets/parameters-and-events), [OSDK links](https://palantir.github.io/osdk-ts/sdk/links), [filtering](https://palantir.github.io/osdk-ts/sdk/filtering), [Workshop overlay state](https://www.palantir.com/docs/foundry/workshop/variable-backed-layouts).
