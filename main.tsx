@@ -50,9 +50,9 @@ export function Widget() {
     const key = serialize(parsed.state);
     if (lastPublished.current === key) return;
     let live = true;
-    resolveScope(base, parsed.state, LINKS).then(async scope => { if (!scope.associations) throw new Error("The vehicle–project association population is unavailable."); await counts(scope); if (live) { lastPublished.current = key; emitEvent("filtersApplied", { parameterUpdates: { filterState: key, matchingVehicles: scope.vehicles, matchingAssociations: scope.associations } }); } }).catch(reason => { if (live) setError(message(reason)); });
+    resolveScope(base, parsed.state, LINKS).then(async scope => { if (!scope.associations) throw new Error("The vehicle–project association population is unavailable."); await counts(scope); if (live) { lastPublished.current = key; emitEvent("filtersApplied", { parameterUpdates: { filterState: key, matchingVehicles: scope.vehicles, matchingAssociations: scope.associations, panelOpen: p.panelOpen ?? true } }); } }).catch(reason => { if (live) setError(message(reason)); });
     return () => { live = false; };
-  }, [base, parsed.state, parsed.error, active, emitEvent]);
+  }, [base, parsed.state, parsed.error, active, emitEvent, p.panelOpen]);
   useEffect(() => {
     // panelOpen controls the Workshop overlay, not data availability. Preview can
     // render this widget with panelOpen=false, and still needs counts to resolve.
