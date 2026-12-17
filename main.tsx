@@ -7,9 +7,9 @@ import type { Field, Option, State, Vehicles } from "./filters";
 import "./widget.css";
 const useContext = useFoundryWidgetContext.withTypes<typeof Config>();
 const message = (error: unknown) => error instanceof Error ? error.message : "Unable to load filters.";
-const categories = ["Projects & status", "Identification", "Vehicle attributes"] as const;
+const categories = ["Projects", "Current status", "Identification", "Vehicle attributes"] as const;
 type Category = typeof categories[number];
-const categoryOf = (field: Field): Category => field === "project" || field === "status" ? "Projects & status" : FIELDS[field].group as Category;
+const categoryOf = (field: Field): Category => field === "project" ? "Projects" : field === "status" ? "Current status" : FIELDS[field].group as Category;
 const valueLabel = (value: string) => value === MISSING ? "No value" : value || "Empty string";
 const colors: Record<string, string> = { "Customer Usage": "#008553", "Functional Partial": "#c47b15", "Blocking Point": "#d34250", "Workshop Activities": "#aa7d45", "In transit / Shipment": "#417fda", "Flying Test": "#408e9c", "General Assembly": "#8796a2", "Scrapped": "#788489" };
 function ChoiceList({ base, state, field, disabled, onChange }: { base: Vehicles; state: State; field: Field; disabled: boolean; onChange: (next: State) => void }) {
@@ -34,7 +34,7 @@ function Widget() {
   const parsed = useMemo(() => { try { return { state: parseState(p.filterState), error: "" }; } catch (error) { return { state: emptyState(), error: message(error) }; } }, [p.filterState]);
   const base = p.baseVehicles?.objectSet;
   const [draft, setDraft] = useState(parsed.state);
-  const [category, setCategory] = useState<Category>("Projects & status");
+  const [category, setCategory] = useState<Category>("Projects");
   const [identity, setIdentity] = useState<Field>("contremarque"), [attribute, setAttribute] = useState<Field>("energy");
   const [prefix, setPrefix] = useState("");
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
@@ -74,7 +74,7 @@ function Widget() {
     <div className="scope"><label className="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><circle cx="10" cy="10" r="6.5" /><path d="m15 15 5 5" /></svg><span className="sr">Search vehicles</span><input disabled={locked} type="search" value={draft.query} placeholder="Search VIN, vehicle ID, title or contremarque…" onChange={event => setDraft({ ...draft, query: event.target.value })} /></label>
     <div className="chips">{draft.query && <span className="chip"><span>Search: {draft.query}</span><button type="button" disabled={locked} aria-label="Remove keyword filter" onClick={() => setDraft({ ...draft, query: "" })}>×</button></span>}{ruleFields.map(field => <span className="chip" key={field}><button type="button" disabled={locked} onClick={() => edit(field)}>{FIELDS[field].label}: {draft.rules[field]?.prefix ? `Starts with ${draft.rules[field]?.prefix}` : draft.rules[field]?.values.map(valueLabel).join(", ")}</button><button type="button" disabled={locked} aria-label={`Remove ${FIELDS[field].label}`} onClick={() => { setDraft(setRule(draft, field, { values: [] })); if (field === "contremarque") setPrefix(""); }}>×</button></span>)}</div></div>
     <div className="modal-body"><nav aria-label="Filter categories">{categories.map(name => { const number = ruleFields.filter(field => categoryOf(field) === name).length; return <button type="button" key={name} disabled={locked} aria-current={category === name ? "true" : undefined} onClick={() => setCategory(name)}>{name}{number > 0 && <span className="badge">{number}</span>}</button>; })}<button type="button" disabled title="Not available yet">Vehicle usage</button><button type="button" disabled title="Not available yet">Detected configuration</button></nav>
-    <main className="content">{category === "Projects & status" ? <><div className="columns"><ChoiceList base={base} state={draft} field="project" disabled={locked} onChange={setDraft} /><ChoiceList base={base} state={draft} field="status" disabled={locked} onChange={setDraft} /></div></> : <>
+    <main className="content">{category === "Projects" || category === "Current status" ? <ChoiceList key={category} base={base} state={draft} field={category === "Projects" ? "project" : "status"} disabled={locked} onChange={setDraft} /> : <>
 
     <label className="field">{category === "Identification" ? "Identifier" : "Attribute"}<select disabled={locked} value={category === "Identification" ? identity : attribute} onChange={event => category === "Identification" ? setIdentity(event.target.value as Field) : setAttribute(event.target.value as Field)}>{(Object.keys(FIELDS) as Field[]).filter(field => categoryOf(field) === category).map(field => <option key={field} value={field}>{FIELDS[field].label}</option>)}</select></label>
     {category === "Identification" && identity === "contremarque" && <div className="prefix"><label className="field">Contremarque starts with (case-sensitive)<input disabled={locked} value={prefix} onChange={event => setPrefix(event.target.value)} placeholder="e.g. 02Q" /></label><button type="button" disabled={locked} onClick={() => setDraft(setRule(draft, "contremarque", { values: [], prefix: prefix.trim() }))}>Use prefix</button></div>}
