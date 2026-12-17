@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { FoundryWidget, useFoundryWidgetContext } from "@osdk/widget.client-react";
 import Config from "./main.config";
@@ -50,7 +50,7 @@ export function Widget() {
     const key = serialize(parsed.state);
     if (lastPublished.current === key) return;
     let live = true;
-    resolveScope(base, parsed.state, LINKS).then(async scope => { await counts(scope); if (live) { lastPublished.current = key; emitEvent("filtersApplied", { parameterUpdates: { filterState: key, matchingVehicles: scope.vehicles, matchingAssociations: scope.associations } }); } }).catch(reason => { if (live) setError(message(reason)); });
+    resolveScope(base, parsed.state, LINKS).then(async scope => { if (!scope.associations) throw new Error("The vehicle–project association population is unavailable."); await counts(scope); if (live) { lastPublished.current = key; emitEvent("filtersApplied", { parameterUpdates: { filterState: key, matchingVehicles: scope.vehicles, matchingAssociations: scope.associations } }); } }).catch(reason => { if (live) setError(message(reason)); });
     return () => { live = false; };
   }, [base, parsed.state, parsed.error, active, emitEvent]);
   useEffect(() => {
@@ -65,7 +65,7 @@ export function Widget() {
   async function apply() {
     if (!base || locked || counting || fault) return;
     setBusy(true); setError("");
-    try { const scope = await resolveScope(base, draft, LINKS); await counts(scope); lastPublished.current = snapshot; emitEvent("filtersApplied", { parameterUpdates: { filterState: snapshot, matchingVehicles: scope.vehicles, matchingAssociations: scope.associations, panelOpen: false } }); setPending(snapshot); }
+    try { const scope = await resolveScope(base, draft, LINKS); if (!scope.associations) throw new Error("The vehicle–project association population is unavailable."); await counts(scope); lastPublished.current = snapshot; emitEvent("filtersApplied", { parameterUpdates: { filterState: snapshot, matchingVehicles: scope.vehicles, matchingAssociations: scope.associations, panelOpen: false } }); setPending(snapshot); }
     catch (reason) { setError(message(reason)); } finally { setBusy(false); }
   }
   function edit(field: Field) { setCategory(categoryOf(field)); if (categoryOf(field) === "Identification") setIdentity(field); else if (categoryOf(field) === "Vehicle attributes") setAttribute(field); }
