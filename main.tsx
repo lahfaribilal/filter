@@ -22,6 +22,13 @@ function Widget() {
   const [search, setSearch] = useState("");
   const [prefix, setPrefix] = useState("");
   const [keyword, setKeyword] = useState(parsed.state.query);
+  const [projectOpen, setProjectOpen] = useState(false);
+  const [projectDraft, setProjectDraft] = useState(parsed.state);
+  const [projectSearch, setProjectSearch] = useState("");
+  const [projectChoices, setProjectChoices] = useState<Option[]>([]);
+  const [projectLoading, setProjectLoading] = useState(false);
+  const [projectError, setProjectError] = useState("");
+  const projectButton = useRef<HTMLButtonElement>(null);
   const [choices, setChoices] = useState<Option[]>([]);
   const [limited, setLimited] = useState(false);
   const [loadingOptions, setLoadingOptions] = useState(false);
@@ -43,6 +50,16 @@ function Widget() {
   }, [parsed.state, p.panelOpen, p.panelField]);
   useEffect(() => { setPrefix(draft.rules.contremarque?.prefix ?? ""); }, [draft.rules.contremarque?.prefix]);
   useEffect(() => { if (pending === p.filterState) setPending(undefined); }, [p.filterState, pending]);
+  useEffect(() => { setProjectDraft(parsed.state); }, [parsed.state]);
+  useEffect(() => {
+    if (!projectOpen || panel || !base) return;
+    let live = true;
+    setProjectLoading(true); setProjectError(""); setProjectChoices([]);
+    options(base, parsed.state, LINKS, "project", "").then(result => {
+      if (live) setProjectChoices(result.items);
+    }).catch(reason => { if (live) setProjectError(message(reason)); }).finally(() => { if (live) setProjectLoading(false); });
+    return () => { live = false; };
+  }, [projectOpen, panel, base, parsed.state]);
   useEffect(() => {
     let live = true;
     setTotals(undefined); setLoadingCount(true);
@@ -81,11 +98,15 @@ function Widget() {
       lastPublished.current = serialize(next);
       emitEvent("filtersApplied", { parameterUpdates: { filterState: serialize(next), matchingVehicles: result.vehicles, matchingAssociations: result.associations, panelOpen: false } });
       setPending(serialize(next));
+      setProjectOpen(false);
     } catch (reason) { setError(message(reason)); }
     finally { if (id === serial.current) setBusy(false); }
   }
   const locked = busy || pending !== undefined;
   function open(selected: Field = "contremarque") {
+    if (selected === "project" && !panel) {
+      setProjectDraft(parsed.state); setProjectSearch(""); setProjectOpen(true); return;
+    }
     emitEvent("openFilters", { parameterUpdates: { panelField: selected, panelOpen: true } });
   }
   function changeField(next: Field) { setField(next); setSearch(""); }
@@ -95,11 +116,17 @@ function Widget() {
   return <div className={`fc ${panel ? "panel" : "bar"}`}>
     {!panel ? <>
       <div className="toolbar">
-        <button type="button" className="project" disabled={locked} onClick={() => open("project")}><small>Project</small><strong>{state.rules.project?.values.length ? `${state.rules.project.values.length} selected` : "All projects"}</strong><span>⌄</span></button>
+        <button ref={projectButton} type="button" className="project" disabled={locked} aria-expanded={projectOpen} aria-controls="project-choices" onClick={() => { if (projectOpen) setProjectOpen(false); else open("project"); }}><small>Project</small><strong>{state.rules.project?.values.length ? `${state.rules.project.values.length} selected` : "All projects"}</strong><span>⌄</span></button>
         <label className="keyword"><span className="sr">Search vehicles</span><input type="search" value={keyword} disabled={locked} placeholder="Search VIN, ID, title or contremarque…" onChange={event => setKeyword(event.target.value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); void apply({ ...state, query: keyword.trim() }); } }} /><button type="button" disabled={locked} onClick={() => void apply({ ...state, query: keyword.trim() })}>Search</button></label>
         <button type="button" className="primary" disabled={locked} onClick={() => open()}>Filters{Object.keys(state.rules).length ? ` · ${Object.keys(state.rules).length}` : ""}</button>
         <span className="count" role="status">{countText}</span>
       </div>
+      {projectOpen && <section id="project-choices" className="project-dropdown" aria-label="Choose projects" onKeyDown={event => { if (event.key === "Escape") { setProjectOpen(false); projectButton.current?.focus(); } }}>
+        <div className="project-heading"><strong>Projects</strong><button type="button" aria-label="Close project choices" onClick={() => { setProjectOpen(false); projectButton.current?.focus(); }}>×</button></div>
+        <label className="field">Search projects<input autoFocus type="search" value={projectSearch} onChange={event => setProjectSearch(event.target.value)} placeholder="Search project names…" /></label>
+        {projectLoading ? <p role="status">Loading projects…</p> : projectError ? <p className="error" role="alert">{projectError}</p> : <div className="options">{projectChoices.filter(item => item.label.toLowerCase().includes(projectSearch.trim().toLowerCase()) || projectDraft.rules.project?.values.includes(item.value)).map(item => <label className="option" key={item.value}><input type="checkbox" disabled={locked} checked={projectDraft.rules.project?.values.includes(item.value) ?? false} onChange={event => setProjectDraft(toggle(projectDraft, "project", item.value, event.target.checked))} /><span>{item.label}</span><small>{item.count?.toLocaleString()}</small></label>)}{!projectChoices.some(item => item.label.toLowerCase().includes(projectSearch.trim().toLowerCase()) || projectDraft.rules.project?.values.includes(item.value)) && <p>No matching projects.</p>}</div>}
+        <div className="project-actions"><button type="button" className="link" disabled={locked} onClick={() => setProjectDraft(setRule(projectDraft, "project", { values: [] }))}>Clear selection</button><button type="button" className="primary" disabled={locked || projectLoading || Boolean(projectError)} onClick={() => void apply(projectDraft)}>Apply projects</button></div>
+      </section>}
       {(state.query || Object.keys(state.rules).length > 0) && <div className="chips">
         {state.query && <span className="chip"><span>Search: {state.query}</span><button type="button" disabled={locked} aria-label="Remove keyword filter" onClick={() => void apply({ ...state, query: "" })}>×</button></span>}
         {(Object.keys(state.rules) as Field[]).map(name => {

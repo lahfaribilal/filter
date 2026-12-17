@@ -54,3 +54,23 @@ test("a selected zero-result facet value remains removable", async () => {
   const result = await f.options(base, { version: 1, query: "", rules: { energy: { values: ["Diesel"] } } }, { toAssociations: "", toVehicles: "" }, "energy", "");
   assert.equal(result.items.find(item => item.value === "Diesel").count, 0);
 });
+test("project choices come from Main arrays across pages, excluding their own selection", async () => {
+  const requests = [];
+  const base = { fetchPage: async request => {
+    requests.push(plain(request));
+    return request.$nextPageToken ? { data: [{ projectConcerned: ["A", "C"] }, { projectConcerned: null }], nextPageToken: undefined } : { data: [{ projectConcerned: ["A", "B", "A"] }], nextPageToken: "page2" };
+  } };
+  const state = { version: 1, query: "", rules: { project: { values: ["Selected without matches"] } } };
+  const result = await f.options(base, state, { toAssociations: "", toVehicles: "" }, "project", "");
+  assert.deepEqual(plain(result.items), [{ value: "A", label: "A", count: 2 }, { value: "B", label: "B", count: 1 }, { value: "C", label: "C", count: 1 }, { value: "Selected without matches", label: "Selected without matches", count: 0 }]);
+  assert.equal(requests.length, 2);
+  assert.deepEqual(requests[0].$select, ["projectConcerned"]);
+});
+test("project choices use vehicles constrained by other filters, with selected values retained during search", async () => {
+  let queried = false;
+  const filtered = { fetchPage: async () => ({ data: [{ projectConcerned: ["Energy project"] }] }) };
+  const base = { where: clause => { assert.equal(clause.$and[0].$or[0].energy.$eq, "Electric"); queried = true; return filtered; } };
+  const result = await f.options(base, { version: 1, query: "", rules: { energy: { values: ["Electric"] }, project: { values: ["Zero"] } } }, { toAssociations: "", toVehicles: "" }, "project", "Energy");
+  assert.ok(queried);
+  assert.deepEqual(plain(result.items.map(item => item.value)), ["Energy project", "Zero"]);
+});

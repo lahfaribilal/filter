@@ -132,8 +132,26 @@ export async function options(base: Vehicles, state: State, links: Links, field:
   const other = structuredClone(state);
   delete other.rules[field];
   const scope = await resolveScope(base, other, links);
-  const isAssociation = field === "project" || field === "status";
-  const property = field === "project" ? "projectConecned" : field;
+  if (field === "project") {
+    // Main.projectConcerned is an array. Read only this property, across every page;
+    // scalar exact-grouping is not assumed to support array properties.
+    const counts = new Map<string, number>();
+    let cursor: string | undefined;
+    do {
+      const page = await scope.vehicles.fetchPage({ $select: ["projectConcerned"], $pageSize: 500, $nextPageToken: cursor, $snapshot: true });
+      for (const vehicle of page.data) {
+        for (const project of new Set(vehicle.projectConcerned ?? [])) counts.set(project, (counts.get(project) ?? 0) + 1);
+      }
+      cursor = page.nextPageToken;
+    } while (cursor);
+    for (const value of state.rules.project?.values ?? []) if (!counts.has(value)) counts.set(value, 0);
+    const needle = search.trim().toLowerCase();
+    return { items: [...counts].map(([value, count]) => ({ value, label: value, count }))
+      .filter(item => !needle || item.label.toLowerCase().includes(needle) || state.rules.project?.values.includes(item.value))
+      .sort((a, b) => a.label.localeCompare(b.label, "en", { numeric: true })), limited: false };
+  }
+  const isAssociation = field === "status";
+  const property = field;
   const source = isAssociation ? scope.associations : scope.vehicles;
   if (!source) throw new Error("Configure the association links to load project/status choices.");
   const needle = search.trim().toLowerCase();
