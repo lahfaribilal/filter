@@ -12,7 +12,7 @@ type Category = typeof categories[number];
 const categoryOf = (field: Field): Category => field === "project" ? "Projects" : field === "status" ? "Current status" : FIELDS[field].group as Category;
 const valueLabel = (value: string) => value === MISSING ? "No value" : value || "Empty string";
 const colors: Record<string, string> = { "Customer Usage": "#008553", "Functional Partial": "#c47b15", "Blocking Point": "#d34250", "Workshop Activities": "#aa7d45", "In transit / Shipment": "#417fda", "Flying Test": "#408e9c", "General Assembly": "#8796a2", "Scrapped": "#788489" };
-function ChoiceList({ base, state, field, disabled, onChange }: { base: Vehicles; state: State; field: Field; disabled: boolean; onChange: (next: State) => void }) {
+export function ChoiceList({ base, state, field, disabled, onChange }: { base: Vehicles; state: State; field: Field; disabled: boolean; onChange: (next: State) => void }) {
   const [search, setSearch] = useState("");
   const [result, setResult] = useState<{ key: string; items: Option[]; limited: boolean; error: string }>();
   const stateKey = serialize(state), requestKey = `${field}:${stateKey}:${search}`;
@@ -20,7 +20,7 @@ function ChoiceList({ base, state, field, disabled, onChange }: { base: Vehicles
     let live = true;
     const timer = window.setTimeout(() => { options(base, state, LINKS, field, search).then(data => { if (live) setResult({ ...data, key: requestKey, error: "" }); }).catch(error => { if (live) setResult({ key: requestKey, items: [], limited: false, error: message(error) }); }); }, 200);
     return () => { live = false; clearTimeout(timer); };
-  }, [base, stateKey, field, search, requestKey]);
+  }, [base, state, field, search, requestKey]);
   const selected = state.rules[field]?.values ?? [];
   const ready = result?.key === requestKey;
   const choices = ready ? [...result.items].sort((a, b) => Number(selected.includes(b.value)) - Number(selected.includes(a.value))) : [];
@@ -29,7 +29,7 @@ function ChoiceList({ base, state, field, disabled, onChange }: { base: Vehicles
     <div className="option-list" aria-busy={!ready}>{!ready ? <p className="empty" role="status">Loading choices…</p> : result.error ? <p className="error" role="alert">{result.error}</p> : <>{choices.map(choice => <label className={`option${selected.includes(choice.value) ? " selected" : ""}`} key={choice.value}><input type="checkbox" disabled={disabled} checked={selected.includes(choice.value)} onChange={event => onChange(toggle(state, field, choice.value, event.target.checked))} /><span className="option-name">{field === "status" && <i className="status-dot" aria-hidden="true" style={{ background: colors[choice.value] ?? "#9364b4" }} />}{valueLabel(choice.value)}</span><small>{choice.count?.toLocaleString()}</small></label>)}{!choices.length && <p className="empty">No matching values. Try another search or clear a criterion.</p>}</>}</div>
     {ready && result.limited && <p className="hint">Showing up to 1,000 values. Narrow the search; selected values remain visible.</p>}</div>;
 }
-function Widget() {
+export function Widget() {
   const { parameters, emitEvent } = useContext(), p = parameters.values;
   const parsed = useMemo(() => { try { return { state: parseState(p.filterState), error: "" }; } catch (error) { return { state: emptyState(), error: message(error) }; } }, [p.filterState]);
   const base = p.baseVehicles?.objectSet;
@@ -52,7 +52,7 @@ function Widget() {
     let live = true;
     resolveScope(base, parsed.state, LINKS).then(async scope => { await counts(scope); if (live) { lastPublished.current = key; emitEvent("filtersApplied", { parameterUpdates: { filterState: key, matchingVehicles: scope.vehicles, matchingAssociations: scope.associations } }); } }).catch(reason => { if (live) setError(message(reason)); });
     return () => { live = false; };
-  }, [base, parsed.state, parsed.error, active]);
+  }, [base, parsed.state, parsed.error, active, emitEvent]);
   useEffect(() => {
     // panelOpen controls the Workshop overlay, not data availability. Preview can
     // render this widget with panelOpen=false, and still needs counts to resolve.
@@ -60,7 +60,7 @@ function Widget() {
     let live = true;
     const timer = window.setTimeout(() => { resolveScope(base, draft, LINKS).then(counts).then(result => { if (live) setCountState({ ...result, key: snapshot, error: "" }); }).catch(reason => { if (live) setCountState({ key: snapshot, error: message(reason) }); }); }, 250);
     return () => { live = false; clearTimeout(timer); };
-  }, [base, snapshot, parsed.error]);
+  }, [base, draft, snapshot, parsed.error]);
   function close() { setDraft(parsed.state); setPrefix(parsed.state.rules.contremarque?.prefix ?? ""); emitEvent("closeFilters", { parameterUpdates: { panelOpen: false } }); }
   async function apply() {
     if (!base || locked || counting || fault) return;
