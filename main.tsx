@@ -52,6 +52,16 @@ function Widget() {
   useEffect(() => { if (pending === p.filterState) setPending(undefined); }, [p.filterState, pending]);
   useEffect(() => { setProjectDraft(parsed.state); }, [parsed.state]);
   useEffect(() => {
+    if (!projectOpen) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setProjectOpen(false);
+      projectButton.current?.focus();
+    };
+    document.addEventListener("keydown", closeOnEscape);
+    return () => document.removeEventListener("keydown", closeOnEscape);
+  }, [projectOpen]);
+  useEffect(() => {
     if (!projectOpen || panel || !base) return;
     let live = true;
     setProjectLoading(true); setProjectError(""); setProjectChoices([]);
@@ -121,7 +131,7 @@ function Widget() {
         <button type="button" className="primary" disabled={locked} onClick={() => open()}>Filters{Object.keys(state.rules).length ? ` · ${Object.keys(state.rules).length}` : ""}</button>
         <span className="count" role="status">{countText}</span>
       </div>
-      {projectOpen && <section id="project-choices" className="project-dropdown" aria-label="Choose projects" onKeyDown={event => { if (event.key === "Escape") { setProjectOpen(false); projectButton.current?.focus(); } }}>
+      {projectOpen && <section id="project-choices" className="project-dropdown" aria-label="Choose projects">
         <div className="project-heading"><strong>Projects</strong><button type="button" aria-label="Close project choices" onClick={() => { setProjectOpen(false); projectButton.current?.focus(); }}>×</button></div>
         <label className="field">Search projects<input autoFocus type="search" value={projectSearch} onChange={event => setProjectSearch(event.target.value)} placeholder="Search project names…" /></label>
         {projectLoading ? <p role="status">Loading projects…</p> : projectError ? <p className="error" role="alert">{projectError}</p> : <div className="options">{projectChoices.filter(item => item.label.toLowerCase().includes(projectSearch.trim().toLowerCase()) || projectDraft.rules.project?.values.includes(item.value)).map(item => <label className="option" key={item.value}><input type="checkbox" disabled={locked} checked={projectDraft.rules.project?.values.includes(item.value) ?? false} onChange={event => setProjectDraft(toggle(projectDraft, "project", item.value, event.target.checked))} /><span>{item.label}</span><small>{item.count?.toLocaleString()}</small></label>)}{!projectChoices.some(item => item.label.toLowerCase().includes(projectSearch.trim().toLowerCase()) || projectDraft.rules.project?.values.includes(item.value)) && <p>No matching projects.</p>}</div>}
