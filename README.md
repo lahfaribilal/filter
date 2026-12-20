@@ -16,7 +16,7 @@ Uses existing React/OSDK dependencies and generated `@custom-widget/sdk`. Genera
 
 ## Workshop integration / migration
 
-1. Place **one instance** inside a native modal, approximately 900 px wide and 620 px high, bounded by the available viewport. Give the widget Flex/fill sizing; its compact header/footer stay visible; only the option lists scroll at the intended desktop size. Category navigation uses a horizontal row. Narrow or short viewports use body scrolling as a fallback.
+1. Place **one instance** inside a native modal, approximately 900 px wide and 620 px high, bounded by the available viewport. Give the widget Flex/fill sizing; its compact header/footer stay visible; only the option lists scroll at the intended desktop size. Category navigation uses a left sidebar with a heading and aligned field/search controls in the right panel. The global keyword input was removed as requested; per-field search remains, and any restored keyword rule stays visible as a removable chip. Narrow or short viewports use body scrolling as a fallback.
 2. Bind `baseVehicles` to Main before user filters. Keep `Tag = Test` here during testing only. Do not bind the old final filtered population as the base.
 3. Bind writable variables to `matchingVehicles` (Main Object Set), `matchingAssociations` (By Project Object Set), `filterState` (JSON string, initially empty) and `panelOpen` (Boolean).
 4. Bind the modal's variable-backed open state to `panelOpen`. A native page button opens the modal by setting it true or using Workshop Open overlay. Header/backdrop closure must update that same Boolean, so cancel/reopen discards drafts even when the widget stays mounted.
