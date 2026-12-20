@@ -5,10 +5,11 @@ import vm from "node:vm";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const ts = require(process.env.TYPESCRIPT_PATH || "typescript");
-const code = ts.transpileModule(fs.readFileSync(new URL("./filters.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
+const code = ts.transpileModule(fs.readFileSync(process.env.FILTERS_SOURCE || new URL("./filters.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
 const module = { exports: {} };
 let usageRoot, detectionRoot;
-vm.runInNewContext(code, { module, exports: module.exports, structuredClone, window: { location: { origin: "https://test.invalid" } }, require: name => name === "@osdk/client" ? { createClient: () => type => type.apiName === "detection" ? detectionRoot : usageRoot } : name === "@osdk/widget.client" ? { createFoundryWidgetTokenProvider: () => ({}) } : { $ontologyRid: "test", VmswAndHwConfiguration: { apiName: "usage" }, ConfigurationManagementConfDetectionTimeline: { apiName: "detection" } } });
+const testClient = type => type.apiName === "detection" ? detectionRoot : usageRoot;
+vm.runInNewContext(code, { module, exports: module.exports, structuredClone, window: { location: { origin: "https://test.invalid" } }, require: name => name === "../client.js" ? { client: testClient } : name === "@osdk/client" ? { createClient: () => testClient } : name === "@osdk/widget.client" ? { createFoundryWidgetTokenProvider: () => ({}) } : { $ontologyRid: "test", VmswAndHwConfiguration: { apiName: "usage" }, ConfigurationManagementConfDetectionTimeline: { apiName: "detection" } } });
 const f = module.exports;
 const plain = value => JSON.parse(JSON.stringify(value));
 test("missing values serialize explicitly and remain distinct from no selection", () => {
