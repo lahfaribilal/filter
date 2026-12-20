@@ -43,37 +43,43 @@ export function Widget() {
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
   const [pending, setPending] = useState<string>();
   const [countState, setCountState] = useState<{ key: string; vehicles?: number; associations?: number; error: string }>();
-  const lastPublished = useRef<string | undefined>(undefined);
+  const lastPublished = useRef<{ key: string; base: Vehicles }>();
+  const publication = useRef(0);
   const snapshot = serialize(draft), active = p.panelOpen !== false, locked = busy || pending !== undefined;
   const currentCounts = countState?.key === snapshot ? countState : undefined;
   const counting = !currentCounts && !parsed.error, fault = parsed.error || error || currentCounts?.error;
   useEffect(() => { setDraft(parsed.state); setPrefix(parsed.state.rules.contremarque?.prefix ?? ""); setError(""); setPending(undefined); }, [parsed.state, p.panelOpen]);
   useEffect(() => {
-    if (!base || !active || parsed.error) return;
+    if (!base || parsed.error || (parameters.state !== "loaded" && parameters.state !== "reloading")) return;
     const key = serialize(parsed.state);
-    if (lastPublished.current === key) return;
+    if (lastPublished.current?.key === key && lastPublished.current.base === base) return;
     let live = true;
-    resolveScope(base, parsed.state, LINKS).then(async scope => { if (!scope.associations) throw new Error("The vehicle–project association population is unavailable."); await counts(scope); if (live) { lastPublished.current = key; emitEvent("filtersApplied", { parameterUpdates: { filterState: key, matchingVehicles: scope.vehicles, matchingAssociations: scope.associations, panelOpen: p.panelOpen ?? true } }); } }).catch(reason => { if (live) setError(message(reason)); });
-    return () => { live = false; };
-  }, [base, parsed.state, parsed.error, active, emitEvent, p.panelOpen]);
+    const revision = ++publication.current;
+    const timer = window.setTimeout(() => {
+      resolveScope(base, parsed.state, LINKS).then(async scope => { if (!scope.associations) throw new Error("The vehicle–project association population is unavailable."); await counts(scope); if (live && revision === publication.current) { lastPublished.current = { key, base }; setError(""); emitEvent("populationsUpdated", { parameterUpdates: { matchingVehicles: scope.vehicles, matchingAssociations: scope.associations } }); } }).catch(reason => { if (live && revision === publication.current) setError(message(reason)); });
+    }, 250);
+    return () => { live = false; clearTimeout(timer); };
+  }, [base, parsed.state, parsed.error, emitEvent, parameters.state]);
   useEffect(() => {
-    // panelOpen controls the Workshop overlay, not data availability. Preview can
-    // render this widget with panelOpen=false, and still needs counts to resolve.
-    if (!base || parsed.error) return;
+    // Draft counts and choices are only needed while open; applied-state
+    // publication above remains active in the background.
+    if (!base || !active || parsed.error) return;
     let live = true;
     const timer = window.setTimeout(() => { resolveScope(base, draft, LINKS).then(counts).then(result => { if (live) setCountState({ ...result, key: snapshot, error: "" }); }).catch(reason => { if (live) setCountState({ key: snapshot, error: message(reason) }); }); }, 250);
     return () => { live = false; clearTimeout(timer); };
-  }, [base, draft, snapshot, parsed.error]);
+  }, [base, draft, snapshot, parsed.error, active]);
   function close() { setDraft(parsed.state); setPrefix(parsed.state.rules.contremarque?.prefix ?? ""); emitEvent("closeFilters", { parameterUpdates: { panelOpen: false } }); }
   async function apply() {
     if (!base || locked || counting || fault) return;
     setBusy(true); setError("");
-    try { const scope = await resolveScope(base, draft, LINKS); if (!scope.associations) throw new Error("The vehicle–project association population is unavailable."); await counts(scope); lastPublished.current = snapshot; emitEvent("filtersApplied", { parameterUpdates: { filterState: snapshot, matchingVehicles: scope.vehicles, matchingAssociations: scope.associations, panelOpen: false } }); setPending(snapshot); }
+    const revision = ++publication.current;
+    try { const scope = await resolveScope(base, draft, LINKS); if (!scope.associations) throw new Error("The vehicle–project association population is unavailable."); await counts(scope); if (revision !== publication.current) return; lastPublished.current = { key: snapshot, base }; emitEvent("filtersApplied", { parameterUpdates: { filterState: snapshot, matchingVehicles: scope.vehicles, matchingAssociations: scope.associations, panelOpen: false } }); if (snapshot !== serialize(parsed.state)) setPending(snapshot); }
     catch (reason) { setError(message(reason)); } finally { setBusy(false); }
   }
   function edit(field: Field) { setCategory(categoryOf(field)); if (categoryOf(field) === "Identification") setIdentity(field); else if (categoryOf(field) === "Vehicle attributes") setAttribute(field); else if (categoryOf(field) === "Vehicle usage") setUsageField(field); }
   const ruleFields = Object.keys(draft.rules) as Field[];
   if (!base) return <div className="setup" role="status">Bind Base vehicles to the vehicle population before user filters.</div>;
+  if (!active) return null;
   return <div className="filter-modal">
     <header><h1>Vehicle filters</h1><button type="button" className="close" aria-label="Close filters" disabled={busy} onClick={close}>×</button></header>
     <div className="modal-body"><nav aria-label="Filter categories">{categories.map(name => { const number = ruleFields.filter(field => categoryOf(field) === name).length; return <button type="button" key={name} disabled={locked} aria-current={category === name ? "true" : undefined} onClick={() => setCategory(name)}>{name}{number > 0 && <span className="badge">{number}</span>}</button>; })}</nav>

@@ -14,6 +14,7 @@ export default defineConfig({
     panelOpen: { type: "boolean", displayName: "Filters modal open" },
   },
   events: {
+    populationsUpdated: { displayName: "Filtered populations updated", parameterUpdateIds: ["matchingVehicles", "matchingAssociations"] },
     filtersApplied: { displayName: "Filters applied", parameterUpdateIds: ["filterState", "matchingVehicles", "matchingAssociations", "panelOpen"] },
     closeFilters: { displayName: "Close filters modal", parameterUpdateIds: ["panelOpen"] },
   },
