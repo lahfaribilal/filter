@@ -12,7 +12,7 @@ Copy these five runtime files together into the existing Foundry scaffold and re
 - `widget.css`: modal layout, responsive columns and internal scrolling.
 - `index.html`: widget entry.
 
-Uses existing React/OSDK dependencies and generated `@custom-widget/sdk`. Generated types must include Main and By Project, with links `vehicleManagementByProjectTable1s` and `vmVehicleManagementMain` (confirmed in user SDK excerpts).
+Uses existing React/OSDK dependencies and generated `@custom-widget/sdk`. Generated types must include Main, By Project and **`VmswAndHwConfiguration`** (display name Vehicle Usage History). Confirmed links: Main → `vehicleManagementByProjectTable1s`, By Project → `vmVehicleManagementMain`, Usage History → `vmVehicleManagementMain`.
 
 ## Workshop integration / migration
 
@@ -31,12 +31,15 @@ Uses existing React/OSDK dependencies and generated `@custom-widget/sdk`. Genera
 - Project choices are unique values from Main's `projectConcerned` array across all snapshot pages of the other-filtered vehicle population. Only that property is fetched. Selected zero-result values remain visible. No separate Project catalogue.
 - OR values / AND fields, self-excluding facets, explicit null/missing sentinel in JSON, chips, Clear all, draft counts before pagination. Null/missing differs from the empty string.
 - Scalar facets use server aggregates capped at 1,000 buckets with server-side search. Alias counts are omitted if summing would double-count distinct vehicles.
-- Usage and Configuration categories are disabled until effective-date source schemas are supplied. Main summary fields do not substitute for the required history records. No mock data or ontology writes.
+- Vehicle usage supports **Current** (current instant) and **At a date** (00:00 UTC on that date). Usage Type and Fleet Name / Customer must match one history record where `usageFrom <= instant` and `usageTo > instant` or the end is missing. Named details match either Fleet or Customer; No value means both missing on an effective record. Vehicles without an effective record do not match an active usage criterion. Existing overlaps remain eligible; no data repairs or latest-record override are applied.
+- Usage facets respect the other criteria and selected date. They page only matching vehicle keys, restrict history via its supplied `vehicleTitle` FK in chunks, and aggregate values/counts on the server. No reverse SDK link name is assumed. Duplicate Fleet/Customer labels are merged; ambiguous combined counts are omitted rather than summed.
+- Usage mode/date persist in the existing JSON state, active usage chips show the assessment mode/date, and old state remains compatible. Merely choosing a mode/date without a usage criterion does not restrict the population.
+- Detected configuration remains disabled until source context is supplied. No mock data or ontology writes.
 - Host temporary-set errors may not surface to the emitter. If acknowledgement stalls, inspect bindings and Network. Do not automatically retry uncertain publication.
 
 ## Validation
 
-Ten focused logic tests: `node --test filters.test.mjs` with TypeScript available, or `TYPESCRIPT_PATH` pointing to its compiler. Syntax checked locally; generated SDK typecheck/lint and live host validation remain external.
+Fourteen focused logic tests: `node --test filters.test.mjs` with TypeScript available, or `TYPESCRIPT_PATH` pointing to its compiler. Syntax checked locally; the new usage code still requires generated SDK typecheck/lint and live validation in Foundry. Existing home integration was confirmed by the user before this addition.
 
 Verify both association predicates, No value plus named values, clear/broaden, search and zero results, chip removal, Apply/Cancel, backdrop/header close then reopen, counts against native pagination, and saved-view restoration. The modal performs no native form submission and requires no extra iframe permissions.
 
