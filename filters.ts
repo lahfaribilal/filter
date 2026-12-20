@@ -1,4 +1,4 @@
-import { $ontologyRid, VmswAndHwConfiguration } from "@custom-widget/sdk";
+import { $ontologyRid, VmswAndHwConfiguration, ConfigurationManagementConfDetectionTimeline } from "@custom-widget/sdk";
 import type { VehicleManagementByProjectTable1, VmVehicleManagementMain } from "@custom-widget/sdk";
 import { createClient, type ObjectSet } from "@osdk/client";
 import { createFoundryWidgetTokenProvider } from "@osdk/widget.client";
@@ -7,7 +7,9 @@ export const client = createClient(window.location.origin, $ontologyRid, createF
 export type Vehicles = ObjectSet<VmVehicleManagementMain>;
 export type Associations = ObjectSet<VehicleManagementByProjectTable1>;
 type Usages = ObjectSet<VmswAndHwConfiguration>;
+type Detections = ObjectSet<ConfigurationManagementConfDetectionTimeline>;
 export const MISSING = "__missing__";
+export const NO_DETECTION = "__no_detection__";
 export const STATUS_ORDER = ["Customer Usage", "Functional Partial", "Blocking Point", "Workshop Activities", "In transit / Shipment", "Flying Test", "Update xCU", "Commissioning Phase 1", "Commissioning Phase 2", "Commissioning Phase 3", "Commissioning Phase 4", "Commissioning Phase 5", "General Assembly", "Scrapped"];
 const key = (value: string) => value.trim().replace(/\s+/g, " ").replace(/\s*\/\s*/g, "/").toLowerCase();
 export function statusLabel(value: string) {
@@ -31,10 +33,11 @@ export const FIELDS = {
   status: { label: "Current real status", group: "Project and status" },
   usageType: { label: "Usage Type", group: "Vehicle usage" },
   usageDetail: { label: "Fleet Name / Customer", group: "Vehicle usage" },
+  configuration: { label: "Detected configuration", group: "Detected configuration" },
 } as const;
 export type Field = keyof typeof FIELDS;
 export type Rule = { values: string[]; prefix?: string };
-export type State = { version: 1; query: string; rules: Partial<Record<Field, Rule>>; usage?: { mode: "current" | "date"; date?: string } };
+export type State = { version: 1; query: string; rules: Partial<Record<Field, Rule>>; usage?: { mode: "current" | "date"; date?: string }; configuration?: { mode: "latest" | "date"; date?: string } };
 export const emptyState = (): State => ({ version: 1, query: "", rules: {} });
 export const serialize = (state: State) => JSON.stringify(state);
 export function parseState(raw?: string): State {
@@ -48,6 +51,8 @@ export function parseState(raw?: string): State {
   }
   if (state.usage !== undefined && (!state.usage || typeof state.usage !== "object" || !["current", "date"].includes(state.usage.mode) || (state.usage.date !== undefined && (typeof state.usage.date !== "string" || !validUsageDate(state.usage.date))))) throw new Error("Invalid saved usage date.");
   if (state.usage?.mode === "date" && !state.usage.date) throw new Error("Choose a usage assessment date.");
+  if (state.configuration !== undefined && (!state.configuration || typeof state.configuration !== "object" || !["latest", "date"].includes(state.configuration.mode) || (state.configuration.date !== undefined && (typeof state.configuration.date !== "string" || !validUsageDate(state.configuration.date))))) throw new Error("Invalid saved configuration date.");
+  if (state.configuration?.mode === "date" && !state.configuration.date) throw new Error("Choose a configuration assessment date.");
   return structuredClone(state as State);
 }
 export function setRule(state: State, field: Field, rule: Rule): State {
@@ -105,6 +110,78 @@ export function usageInstant(state: State, now = new Date()): string {
   if (!validUsageDate(date)) throw new Error("Choose a valid usage assessment date.");
   // The mockup assesses a calendar date at its start in UTC, not the browser's timezone.
   return `${date}T00:00:00.000Z`;
+}
+export function configurationInstant(state: State, now = new Date()): string {
+  if (state.configuration?.mode !== "date") return now.toISOString();
+  const date = state.configuration.date ?? "";
+  if (!validUsageDate(date)) throw new Error("Choose a valid configuration assessment date.");
+  return `${date}T00:00:00.000Z`;
+}
+const configurationLabel = (value: string) => value === NO_DETECTION ? "No detection record" : value === MISSING ? "No value" : value;
+type ConfigurationRow = { id: string; vin?: string; project?: string; vehicleKey?: string; value: string };
+const associationKey = (vin: string, project: string) => JSON.stringify([vin, project]);
+export async function configurationRows(associations: Associations, state: State, instant = configurationInstant(state)): Promise<ConfigurationRow[]> {
+  const rows: ConfigurationRow[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await associations.fetchPage({ $select: ["vin", "projectConecned", "pkLink"], $pageSize: 500, $nextPageToken: cursor, $snapshot: true });
+    for (const row of page.data) rows.push({ id: row.$primaryKey, vin: row.vin, project: row.projectConecned, vehicleKey: row.pkLink, value: NO_DETECTION });
+    cursor = page.nextPageToken;
+  } while (cursor);
+  const pairs = new Map<string, ConfigurationRow[]>();
+  for (const row of rows) {
+    if (!row.vin || !row.project) continue;
+    const pair = associationKey(row.vin, row.project);
+    pairs.set(pair, [...(pairs.get(pair) ?? []), row]);
+  }
+  const vins = [...new Set(rows.filter(row => row.project && row.vin).map(row => row.vin!))];
+  for (let index = 0; index < vins.length; index += 500) {
+    const batch = vins.slice(index, index + 500);
+    const batchVins = new Set(batch);
+    const pendingPairs = new Set([...pairs].filter(([, items]) => batchVins.has(items[0].vin!)).map(([pair]) => pair));
+    const projects = [...new Set([...pendingPairs].map(pair => pairs.get(pair)![0].project!))];
+    let source: Detections = client(ConfigurationManagementConfDetectionTimeline).where({ vin: { $in: batch }, projectConcerned: { $in: projects }, fromDate: { $lte: instant } });
+    if (state.configuration?.mode === "date") source = source.where({ $or: [{ toDate: { $gt: instant } }, { toDate: { $isNull: true } }] });
+    let token: string | undefined;
+    do {
+      // Resolve the event BEFORE comparing configuration values. Filtering on
+      // confDetected first would incorrectly resurrect an older configuration.
+      const page = await source.fetchPage({ $select: ["pk", "vin", "projectConcerned", "confDetected", "fromDate"], $orderBy: { fromDate: "desc", pk: "asc" }, $pageSize: 500, $nextPageToken: token, $snapshot: true });
+      for (const event of page.data) {
+        if (!event.vin || !event.projectConcerned) continue;
+        const pair = associationKey(event.vin, event.projectConcerned);
+        if (!pendingPairs.delete(pair)) continue;
+        for (const row of pairs.get(pair) ?? []) row.value = event.confDetected ?? MISSING;
+      }
+      token = page.nextPageToken;
+      // Once every requested pair has its latest applicable record, older pages
+      // cannot change the answer. Missing pairs require paging to exhaustion.
+    } while (token && pendingPairs.size);
+  }
+  return rows;
+}
+async function filterConfigurations(associations: Associations, state: State, instant: string): Promise<Associations> {
+  const selected = new Set(state.rules.configuration?.values ?? []);
+  const rows = await configurationRows(associations, state, instant);
+  const ids = rows.filter(row => selected.has(row.value)).map(row => row.id);
+  if (!ids.length) return associations.subtract(associations);
+  const clauses: { pk: { $in: string[] } }[] = [];
+  for (let index = 0; index < ids.length; index += 500) clauses.push({ pk: { $in: ids.slice(index, index + 500) } });
+  return associations.where({ $or: clauses });
+}
+async function configurationOptions(associations: Associations, state: State, selected: string[], search: string): Promise<{ items: Option[]; limited: boolean }> {
+  const rows = await configurationRows(associations, state);
+  const buckets = new Map<string, { vehicles: Set<string>; reliable: boolean }>();
+  for (const row of rows) {
+    const bucket = buckets.get(row.value) ?? { vehicles: new Set<string>(), reliable: true };
+    if (row.vehicleKey) bucket.vehicles.add(row.vehicleKey);
+    else bucket.reliable = false;
+    buckets.set(row.value, bucket);
+  }
+  const choices = new Map<string, Option>([...buckets].map(([value, bucket]) => [value, { value, label: configurationLabel(value), count: bucket.reliable ? bucket.vehicles.size : undefined }]));
+  for (const value of selected) if (!choices.has(value)) choices.set(value, { value, label: configurationLabel(value), count: 0 });
+  const needle = search.trim().toLowerCase();
+  return { items: [...choices.values()].filter(item => !needle || item.label.toLowerCase().includes(needle) || selected.includes(item.value)).sort((a, b) => a.label.localeCompare(b.label, "en", { numeric: true })), limited: false };
 }
 export function usageClause(state: State, instant: string): Clause {
   const clauses: Clause[] = [
@@ -171,10 +248,10 @@ export async function statusVariants(source: Associations, values: string[]): Pr
     return raw && values.some(value => statusLabel(value) === statusLabel(raw)) ? [raw] : [];
   })])];
 }
-export async function resolveScope(base: Vehicles, state: State, links: Links, instant = usageInstant(state)): Promise<Scope> {
+export async function resolveScope(base: Vehicles, state: State, links: Links, instant = usageInstant(state), configurationAssessment = configurationInstant(state)): Promise<Scope> {
   const conditions: Clause[] = [];
   for (const [field, rule] of Object.entries(state.rules)) {
-    if (field !== "project" && field !== "status" && field !== "usageType" && field !== "usageDetail") conditions.push(ruleClause(field, rule));
+    if (field !== "project" && field !== "status" && field !== "usageType" && field !== "usageDetail" && field !== "configuration") conditions.push(ruleClause(field, rule));
   }
   for (const word of state.query.trim().split(/\s+/).filter(Boolean)) {
     conditions.push({ $or: ["title_", "vehicleId", "contremarque", "vin"].map(field => ({ [field]: { $startsWith: word } })) });
@@ -182,7 +259,7 @@ export async function resolveScope(base: Vehicles, state: State, links: Links, i
   let vehicles = conditions.length ? base.where({ $and: conditions } as Parameters<Vehicles["where"]>[0]) : base;
   if (state.rules.usageType || state.rules.usageDetail) vehicles = vehicles.intersect(usageSource(state, instant).pivotTo("vmVehicleManagementMain"));
   if (!links.toAssociations || !links.toVehicles) {
-    if (state.rules.project || state.rules.status) throw new Error("Configure both OSDK association link names to filter Project and Status.");
+    if (state.rules.project || state.rules.status || state.rules.configuration) throw new Error("Configure both OSDK association link names to filter Project, Status and Configuration.");
     return { vehicles };
   }
   let associations = pivotToAssociations(vehicles, links.toAssociations);
@@ -190,8 +267,9 @@ export async function resolveScope(base: Vehicles, state: State, links: Links, i
   if (state.rules.project) predicates.push(ruleClause("projectConecned", state.rules.project));
   if (state.rules.status) predicates.push(ruleClause("status", { values: await statusVariants(associations, state.rules.status.values) }));
   if (predicates.length) associations = associations.where({ $and: predicates } as Parameters<Associations["where"]>[0]);
+  if (state.rules.configuration) associations = await filterConfigurations(associations, state, configurationAssessment);
   // No association restriction: retain base vehicles even if they have no project.
-  return { vehicles: predicates.length ? vehicles.intersect(pivotToVehicles(associations, links.toVehicles)) : vehicles, associations };
+  return { vehicles: predicates.length || state.rules.configuration ? vehicles.intersect(pivotToVehicles(associations, links.toVehicles)) : vehicles, associations };
 }
 export async function counts(scope: Scope): Promise<{ vehicles: number; associations?: number }> {
   const [vehicles, associations] = await Promise.all([
@@ -205,6 +283,10 @@ export async function options(base: Vehicles, state: State, links: Links, field:
   delete other.rules[field];
   const instant = usageInstant(state);
   const scope = await resolveScope(base, other, links, instant);
+  if (field === "configuration") {
+    if (!scope.associations) throw new Error("The vehicle–project association population is unavailable.");
+    return configurationOptions(scope.associations, other, state.rules.configuration?.values ?? [], search);
+  }
   if (field === "usageType" || field === "usageDetail") {
     const result = await usageOptions(scope.vehicles, other, field, search, instant);
     // Facet query excludes its own criterion, but selected zero-result values stay visible.

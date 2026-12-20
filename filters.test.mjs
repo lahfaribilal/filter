@@ -7,8 +7,8 @@ const require = createRequire(import.meta.url);
 const ts = require(process.env.TYPESCRIPT_PATH || "typescript");
 const code = ts.transpileModule(fs.readFileSync(new URL("./filters.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
 const module = { exports: {} };
-let usageRoot;
-vm.runInNewContext(code, { module, exports: module.exports, structuredClone, window: { location: { origin: "https://test.invalid" } }, require: name => name === "@osdk/client" ? { createClient: () => () => usageRoot } : name === "@osdk/widget.client" ? { createFoundryWidgetTokenProvider: () => ({}) } : { $ontologyRid: "test", VmswAndHwConfiguration: {} } });
+let usageRoot, detectionRoot;
+vm.runInNewContext(code, { module, exports: module.exports, structuredClone, window: { location: { origin: "https://test.invalid" } }, require: name => name === "@osdk/client" ? { createClient: () => type => type.apiName === "detection" ? detectionRoot : usageRoot } : name === "@osdk/widget.client" ? { createFoundryWidgetTokenProvider: () => ({}) } : { $ontologyRid: "test", VmswAndHwConfiguration: { apiName: "usage" }, ConfigurationManagementConfDetectionTimeline: { apiName: "detection" } } });
 const f = module.exports;
 const plain = value => JSON.parse(JSON.stringify(value));
 test("missing values serialize explicitly and remain distinct from no selection", () => {
@@ -94,11 +94,11 @@ function matches(row, clause) {
     });
   });
 }
-function vehicleSet(ids) {
+function vehicleSet(ids, associations) {
   return {
     ids,
-    intersect: other => vehicleSet(ids.filter(id => other.ids.includes(id))),
-    pivotTo: () => ({}),
+    intersect: other => vehicleSet(ids.filter(id => other.ids.includes(id)), associations),
+    pivotTo: () => associations ? associationSet(associations.filter(row => ids.includes(row.pkLink))) : ({}),
     fetchPage: async () => ({ data: ids.map(title => ({ title, $primaryKey: title })) }),
   };
 }
@@ -167,4 +167,102 @@ test("usage state is backward compatible, preserves dates and rejects invalid ca
   assert.equal(f.usageInstant(state), "2026-08-08T00:00:00.000Z");
   assert.equal(f.usageInstant(f.emptyState(), new Date("2026-08-08T12:50:00Z")), "2026-08-08T12:50:00.000Z");
   assert.throws(() => f.parseState(f.serialize({ ...state, usage: { mode: "date", date: "2026-02-30" } })));
+});
+
+function associationSet(rows) {
+  return {
+    rows,
+    where: clause => associationSet(rows.filter(row => matches(row, clause))),
+    subtract: other => associationSet(rows.filter(row => !other.rows.some(item => item.pk === row.pk))),
+    pivotTo: link => { assert.equal(link, "vmVehicleManagementMain"); return vehicleSet([...new Set(rows.map(row => row.pkLink))]); },
+    aggregate: async () => [...new Set(rows.map(row => row.status))].map(status => ({ $group: { status }, $count: 1 })),
+    fetchPage: async request => {
+      const start = Number(request.$nextPageToken ?? 0);
+      return { data: rows.slice(start, start + request.$pageSize).map(row => ({ ...row, $primaryKey: row.pk })), nextPageToken: start + request.$pageSize < rows.length ? String(start + request.$pageSize) : undefined };
+    },
+  };
+}
+function detectionSet(rows, requests = []) {
+  return {
+    where: clause => detectionSet(rows.filter(row => matches(row, clause)), requests),
+    fetchPage: async request => {
+      requests.push(plain(request));
+      const sorted = [...rows].sort((a, b) => b.fromDate.localeCompare(a.fromDate) || a.pk.localeCompare(b.pk));
+      const start = Number(request.$nextPageToken ?? 0);
+      return { data: sorted.slice(start, start + request.$pageSize), nextPageToken: start + request.$pageSize < sorted.length ? String(start + request.$pageSize) : undefined };
+    },
+  };
+}
+const configAssociation = (pk, vin, project, pkLink = "Vehicle", status = "Customer Usage") => ({ pk, vin, projectConecned: project, pkLink, status });
+const detection = (pk, vin, project, conf, from, to) => ({ pk, vin, projectConcerned: project, confDetected: conf, fromDate: `${from}T00:00:00.000Z`, toDate: to ? `${to}T00:00:00.000Z` : undefined });
+
+test("Latest known selects before matching values, ignores future events, and retains ended latest records", async () => {
+  const associations = associationSet([configAssociation("A", "VIN", "Project")]);
+  detectionRoot = detectionSet([
+    detection("old", "VIN", "Project", "20.00", "2026-01-01", "2026-02-01"),
+    detection("latest", "VIN", "Project", "22.25", "2026-02-01", "2026-03-01"),
+    detection("future", "VIN", "Project", "99.00", "2027-01-01"),
+  ]);
+  const rows = await f.configurationRows(associations, f.emptyState(), "2026-12-20T00:00:00.000Z");
+  assert.equal(rows[0].value, "22.25");
+  // Use dated mode for deterministic full-scope filtering: old configuration
+  // must not return simply because it exists somewhere in history.
+  const state = { ...f.emptyState(), configuration: { mode: "date", date: "2026-02-15" }, rules: { configuration: { values: ["20.00"] } } };
+  const result = await f.resolveScope(vehicleSet(["Vehicle"], associations.rows), state, f.LINKS);
+  assert.deepEqual(result.vehicles.ids, []);
+});
+test("dated configuration switches at the boundary and distinguishes partial, missing field and no record", async () => {
+  const associations = associationSet([configAssociation("A", "VIN", "Project"), configAssociation("B", "VIN", "Other"), configAssociation("C", "OTHER", "Project")]);
+  detectionRoot = detectionSet([
+    detection("old", "VIN", "Project", "22.25", "2026-01-01", "2026-02-01"),
+    detection("partial", "VIN", "Project", "Partial or not detected", "2026-02-01", "2026-03-01"),
+    detection("missing", "OTHER", "Project", undefined, "2026-01-01"),
+  ]);
+  const state = { ...f.emptyState(), configuration: { mode: "date", date: "2026-02-01" } };
+  const rows = await f.configurationRows(associations, state);
+  assert.deepEqual(plain(rows.map(row => row.value)), ["Partial or not detected", f.NO_DETECTION, f.MISSING]);
+  state.configuration.date = "2026-03-01";
+  assert.equal((await f.configurationRows(associations, state))[0].value, f.NO_DETECTION);
+});
+test("Project, Status and Configuration must match one association even with the same VIN", async () => {
+  const associations = [configAssociation("A", "VIN", "SmartCar W2"), configAssociation("B", "VIN", "CIA-2026", "Vehicle", "Blocking Point")];
+  detectionRoot = detectionSet([detection("smart", "VIN", "SmartCar W2", "22.40", "2026-01-01"), detection("cia", "VIN", "CIA-2026", "CIA_26.18", "2026-01-01")]);
+  const state = { ...f.emptyState(), configuration: { mode: "date", date: "2026-02-01" }, rules: { status: { values: ["Customer Usage"] }, configuration: { values: ["CIA_26.18"] } } };
+  const base = vehicleSet(["Vehicle"], associations);
+  assert.deepEqual((await f.resolveScope(base, state, f.LINKS)).vehicles.ids, []);
+  state.rules.configuration.values = ["22.40"];
+  const matched = await f.resolveScope(base, state, f.LINKS);
+  assert.deepEqual(matched.vehicles.ids, ["Vehicle"]);
+  assert.deepEqual(matched.associations.rows.map(row => row.pk), ["A"]);
+});
+test("configuration facets self-exclude, retain zero selections, and count distinct scoped vehicles", async () => {
+  const associations = [configAssociation("A", "VIN", "Project"), configAssociation("B", "VIN", "Other")];
+  detectionRoot = detectionSet([detection("full", "VIN", "Project", "22.25", "2026-01-01")]);
+  const state = { ...f.emptyState(), configuration: { mode: "date", date: "2026-02-01" }, rules: { configuration: { values: ["Zero choice"] } } };
+  const result = await f.options(vehicleSet(["Vehicle"], associations), state, f.LINKS, "configuration", "");
+  assert.deepEqual(plain(result.items), [{ value: "22.25", label: "22.25", count: 1 }, { value: f.NO_DETECTION, label: "No detection record", count: 1 }, { value: "Zero choice", label: "Zero choice", count: 0 }]);
+  state.rules.configuration.values = [f.NO_DETECTION, "22.25"];
+  assert.equal((await f.resolveScope(vehicleSet(["Vehicle"], associations), state, f.LINKS)).associations.rows.length, 2);
+});
+test("usage and configuration dates remain independent through querying and saved-state roundtrip", async () => {
+  const associations = [configAssociation("A", "VIN", "Project")];
+  usageRoot = usageSet([{ vehicleTitle: "Vehicle", usageType: "PSCV", usageFrom: "2026-01-01T00:00:00.000Z", usageTo: "2026-02-01T00:00:00.000Z" }]);
+  detectionRoot = detectionSet([detection("config", "VIN", "Project", "22.25", "2026-03-01", "2026-04-01")]);
+  const state = { ...f.emptyState(), usage: { mode: "date", date: "2026-01-15" }, configuration: { mode: "date", date: "2026-03-15" }, rules: { usageType: { values: ["PSCV"] }, configuration: { values: ["22.25"] } } };
+  assert.deepEqual((await f.resolveScope(vehicleSet(["Vehicle"], associations), state, f.LINKS)).vehicles.ids, ["Vehicle"]);
+  assert.deepEqual(plain(f.parseState(f.serialize(state))), plain(state));
+  state.configuration.date = "2026-02-30";
+  assert.throws(() => f.parseState(f.serialize(state)));
+});
+test("configuration resolution follows every association and detection page", async () => {
+  const associations = Array.from({ length: 501 }, (_, index) => configAssociation(String(index), "VIN", `Project ${index}`));
+  const requests = [];
+  detectionRoot = detectionSet(associations.map((row, index) => detection(String(index), row.vin, row.projectConecned, "22.25", "2026-01-01")), requests);
+  const state = { ...f.emptyState(), configuration: { mode: "date", date: "2026-03-15" } };
+  const rows = await f.configurationRows(associationSet(associations), state);
+  assert.equal(rows.length, 501);
+  assert.ok(rows.every(row => row.value === "22.25"));
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].$nextPageToken, "500");
+  assert.ok(requests.every(request => request.$snapshot && request.$select.includes("fromDate")));
 });

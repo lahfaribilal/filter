@@ -12,7 +12,7 @@ Copy these five runtime files together into the existing Foundry scaffold and re
 - `widget.css`: modal layout, responsive columns and internal scrolling.
 - `index.html`: widget entry.
 
-Uses existing React/OSDK dependencies and generated `@custom-widget/sdk`. Generated types must include Main, By Project and **`VmswAndHwConfiguration`** (display name Vehicle Usage History). Confirmed links: Main → `vehicleManagementByProjectTable1s`, By Project → `vmVehicleManagementMain`, Usage History → `vmVehicleManagementMain`.
+Uses existing React/OSDK dependencies and generated `@custom-widget/sdk`. Generated types must include Main, By Project, **`VmswAndHwConfiguration`** (display name Vehicle Usage History), and **`ConfigurationManagementConfDetectionTimeline`** (actual detection events, not the similarly named Gantt resource object). Confirmed links: Main → `vehicleManagementByProjectTable1s`, By Project → `vmVehicleManagementMain`, Usage History → `vmVehicleManagementMain`.
 
 ## Workshop integration / migration
 
@@ -34,12 +34,14 @@ Uses existing React/OSDK dependencies and generated `@custom-widget/sdk`. Genera
 - Vehicle usage supports **Current** (current instant) and **At a date** (00:00 UTC on that date). Usage Type and Fleet Name / Customer must match one history record where `usageFrom <= instant` and `usageTo > instant` or the end is missing. Named details match either Fleet or Customer; No value means both missing on an effective record. Vehicles without an effective record do not match an active usage criterion. Existing overlaps remain eligible; no data repairs or latest-record override are applied.
 - Usage facets respect the other criteria and selected date. They page only matching vehicle keys, restrict history via its supplied `vehicleTitle` FK in chunks, and aggregate values/counts on the server. No reverse SDK link name is assumed. Duplicate Fleet/Customer labels are merged; ambiguous combined counts are omitted rather than summed.
 - Usage mode/date persist in the existing JSON state, active usage chips show the assessment mode/date, and old state remains compatible. Merely choosing a mode/date without a usage criterion does not restrict the population.
-- Detected configuration remains disabled until source context is supplied. No mock data or ontology writes.
+- Detected configuration supports **Latest known** (latest `fromDate <= now`, even if ended) and **At a date** (record covering 00:00 UTC, start inclusive/end exclusive, missing end open). Its assessment mode/date persist separately from usage. The event is selected before matching its `confDetected`, so superseded configurations cannot qualify. For overlapping eligible events, latest start wins; equal starts break by PK ascending.
+- Detection matching uses exact **VIN + project**, on the association already constrained by Project and Status. Titles can be missing; `vinProj` is not parsed. Use the stored `confDetected`, including **Partial or not detected**, without substituting `mostMatchingConf`. **No detection record** (`__no_detection__`) means no applicable event for that association; an existing event with a null configuration remains **No value** (`__missing__`). Missing association VIN/project cannot match an event and therefore yields No detection record.
+- Configuration queries page only association identifiers and selected detection fields. VIN queries are batched, ordered newest first, and stop when all requested pairs are resolved or pages end. Facets exclude their own selection, retain zero-result choices, and count distinct vehicle keys. Matching association IDs are returned as a constrained Object Set; Grid/Table still receive distinct vehicles. No mock data or ontology writes.
 - Host temporary-set errors may not surface to the emitter. If acknowledgement stalls, inspect bindings and Network. Do not automatically retry uncertain publication.
 
 ## Validation
 
-Fourteen focused logic tests: `node --test filters.test.mjs` with TypeScript available, or `TYPESCRIPT_PATH` pointing to its compiler. Syntax checked locally; the new usage code still requires generated SDK typecheck/lint and live validation in Foundry. Existing home integration was confirmed by the user before this addition.
+Twenty focused logic tests: `node --test filters.test.mjs` with TypeScript available, or `TYPESCRIPT_PATH` pointing to its compiler. Syntax checked locally; usage/configuration code still requires generated SDK typecheck/lint and live validation in Foundry. Existing home integration was confirmed by the user before these additions. Configuration coverage includes chronology, exact boundaries, cross-project mismatch, partial/no record, independent dates, facets and pagination.
 
 Verify both association predicates, No value plus named values, clear/broaden, search and zero results, chip removal, Apply/Cancel, backdrop/header close then reopen, counts against native pagination, and saved-view restoration. The modal performs no native form submission and requires no extra iframe permissions.
 
