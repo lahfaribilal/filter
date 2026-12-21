@@ -50,10 +50,31 @@ test("closed modal publishes only newest JSON results without writing state or c
   h.render(); assert.equal(h.queries.length, 2);
   h.queries[1].resolve({ vehicles: "new vehicles", associations: "new associations" }); await settle();
   h.queries[0].resolve({ vehicles: "stale", associations: "stale" }); await settle();
-  assert.deepEqual(JSON.parse(JSON.stringify(h.events)), [{ id: "populationsUpdated", updates: { matchingVehicles: "new vehicles", matchingAssociations: "new associations" } }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(h.events)), [{ id: "populationsUpdated", updates: { matchingVehicles: "new vehicles", matchingAssociations: "new associations", selectedProjects: [], selectedStatuses: [], selectedPlatforms: [], selectedSilhs: [], selectedSteps: [], selectedAees: [] } }]);
   h.render(); assert.equal(h.queries.length, 2);
   h.context.parameters.values.baseVehicles = { objectSet: {} };
   h.render(); assert.equal(h.queries.length, 3, "same JSON must recompute for a changed base");
   h.queries[2].resolve({ vehicles: "new base", associations: "new base associations" }); await settle();
   assert.equal(h.events.length, 2);
+});
+
+test("closed modal exports all six selections, preserves missing markers, and clears stale arrays", async () => {
+  const h = harness();
+  const rules = {
+    project: { values: ["J4U", "ADAS_Test"] }, status: { values: ["Customer Usage", "Blocking Point"] },
+    plateform: { values: ["Platform A"] }, silh: { values: ["__missing__", ""] },
+    step: { values: ["X0"] }, aee: { values: ["Architecture A"] },
+  };
+  h.context.parameters.values.filterState = JSON.stringify({ version: 1, query: "", rules });
+  h.render();
+  h.queries[0].resolve({ vehicles: "vehicles", associations: "associations" }); await settle();
+  const updates = JSON.parse(JSON.stringify(h.events[0].updates));
+  for (const [output, field] of Object.entries({ selectedProjects: "project", selectedStatuses: "status", selectedPlatforms: "plateform", selectedSilhs: "silh", selectedSteps: "step", selectedAees: "aee" })) {
+    assert.deepEqual(updates[output], rules[field].values);
+  }
+  h.context.parameters.values.filterState = JSON.stringify({ version: 1, query: "", rules: {} });
+  h.render(); h.queries[1].resolve({ vehicles: "all", associations: "all" }); await settle();
+  for (const output of Object.keys(updates).filter(key => key.startsWith("selected"))) {
+    assert.deepEqual(JSON.parse(JSON.stringify(h.events[1].updates[output])), []);
+  }
 });

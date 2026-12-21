@@ -12,10 +12,16 @@ export default defineConfig({
     matchingAssociations: { type: "objectSet", allowedType: VehicleManagementByProjectTable1, displayName: "Matching vehicle-project associations" },
     filterState: { type: "string", displayName: "Shared filter state (JSON)" },
     panelOpen: { type: "boolean", displayName: "Filters modal open" },
+    selectedProjects: { type: "array", subType: "string", displayName: "Selected projects" },
+    selectedStatuses: { type: "array", subType: "string", displayName: "Selected statuses" },
+    selectedPlatforms: { type: "array", subType: "string", displayName: "Selected platforms" },
+    selectedSilhs: { type: "array", subType: "string", displayName: "Selected silhouettes" },
+    selectedSteps: { type: "array", subType: "string", displayName: "Selected steps" },
+    selectedAees: { type: "array", subType: "string", displayName: "Selected E/E architectures" },
   },
   events: {
-    populationsUpdated: { displayName: "Filtered populations updated", parameterUpdateIds: ["matchingVehicles", "matchingAssociations"] },
-    filtersApplied: { displayName: "Filters applied", parameterUpdateIds: ["filterState", "matchingVehicles", "matchingAssociations", "panelOpen"] },
+    populationsUpdated: { displayName: "Filtered populations updated", parameterUpdateIds: ["matchingVehicles", "matchingAssociations", "selectedProjects", "selectedStatuses", "selectedPlatforms", "selectedSilhs", "selectedSteps", "selectedAees"] },
+    filtersApplied: { displayName: "Filters applied", parameterUpdateIds: ["filterState", "matchingVehicles", "matchingAssociations", "panelOpen", "selectedProjects", "selectedStatuses", "selectedPlatforms", "selectedSilhs", "selectedSteps", "selectedAees"] },
     closeFilters: { displayName: "Close filters modal", parameterUpdateIds: ["panelOpen"] },
   },
 });

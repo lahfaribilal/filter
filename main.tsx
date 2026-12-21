@@ -12,6 +12,16 @@ const categories = ["Projects", "Current status", "Identification", "Vehicle att
 type Category = typeof categories[number];
 const categoryOf = (field: Field): Category => field === "project" ? "Projects" : field === "status" ? "Current status" : FIELDS[field].group as Category;
 const valueLabel = (value: string) => value === NO_DETECTION ? "No detection record" : value === MISSING ? "No value" : value || "Empty string";
+// Selection exports for native Workshop consumers; never derive these from result rows.
+// Keep missing-value markers distinct from empty strings and unselected fields.
+const selectedFilterValues = (state: State) => ({
+  selectedProjects: [...(state.rules.project?.values ?? [])],
+  selectedStatuses: [...(state.rules.status?.values ?? [])],
+  selectedPlatforms: [...(state.rules.plateform?.values ?? [])],
+  selectedSilhs: [...(state.rules.silh?.values ?? [])],
+  selectedSteps: [...(state.rules.step?.values ?? [])],
+  selectedAees: [...(state.rules.aee?.values ?? [])],
+});
 const colors: Record<string, string> = { "Customer Usage": "#008553", "Functional Partial": "#c47b15", "Blocking Point": "#d34250", "Workshop Activities": "#aa7d45", "In transit / Shipment": "#417fda", "Flying Test": "#408e9c", "General Assembly": "#8796a2", "Scrapped": "#788489" };
 export function ChoiceList({ base, state, field, disabled, onChange, controls, beforeOptions }: { base: Vehicles; state: State; field: Field; disabled: boolean; onChange: (next: State) => void; controls?: ReactNode; beforeOptions?: ReactNode }) {
   const [search, setSearch] = useState("");
@@ -56,7 +66,7 @@ export function Widget() {
     let live = true;
     const revision = ++publication.current;
     const timer = window.setTimeout(() => {
-      resolveScope(base, parsed.state, LINKS).then(async scope => { if (!scope.associations) throw new Error("The vehicle–project association population is unavailable."); await counts(scope); if (live && revision === publication.current) { lastPublished.current = { key, base }; setError(""); emitEvent("populationsUpdated", { parameterUpdates: { matchingVehicles: scope.vehicles, matchingAssociations: scope.associations } }); } }).catch(reason => { if (live && revision === publication.current) setError(message(reason)); });
+      resolveScope(base, parsed.state, LINKS).then(async scope => { if (!scope.associations) throw new Error("The vehicle–project association population is unavailable."); await counts(scope); if (live && revision === publication.current) { lastPublished.current = { key, base }; setError(""); emitEvent("populationsUpdated", { parameterUpdates: { matchingVehicles: scope.vehicles, matchingAssociations: scope.associations, ...selectedFilterValues(parsed.state) } }); } }).catch(reason => { if (live && revision === publication.current) setError(message(reason)); });
     }, 250);
     return () => { live = false; clearTimeout(timer); };
   }, [base, parsed.state, parsed.error, emitEvent, parameters.state]);
@@ -73,7 +83,7 @@ export function Widget() {
     if (!base || locked || counting || fault) return;
     setBusy(true); setError("");
     const revision = ++publication.current;
-    try { const scope = await resolveScope(base, draft, LINKS); if (!scope.associations) throw new Error("The vehicle–project association population is unavailable."); await counts(scope); if (revision !== publication.current) return; lastPublished.current = { key: snapshot, base }; emitEvent("filtersApplied", { parameterUpdates: { filterState: snapshot, matchingVehicles: scope.vehicles, matchingAssociations: scope.associations, panelOpen: false } }); if (snapshot !== serialize(parsed.state)) setPending(snapshot); }
+    try { const scope = await resolveScope(base, draft, LINKS); if (!scope.associations) throw new Error("The vehicle–project association population is unavailable."); await counts(scope); if (revision !== publication.current) return; lastPublished.current = { key: snapshot, base }; emitEvent("filtersApplied", { parameterUpdates: { filterState: snapshot, matchingVehicles: scope.vehicles, matchingAssociations: scope.associations, panelOpen: false, ...selectedFilterValues(draft) } }); if (snapshot !== serialize(parsed.state)) setPending(snapshot); }
     catch (reason) { setError(message(reason)); } finally { setBusy(false); }
   }
   function edit(field: Field) { setCategory(categoryOf(field)); if (categoryOf(field) === "Identification") setIdentity(field); else if (categoryOf(field) === "Vehicle attributes") setAttribute(field); else if (categoryOf(field) === "Vehicle usage") setUsageField(field); }
