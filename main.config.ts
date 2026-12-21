@@ -20,6 +20,7 @@ export default defineConfig({
     selectedAees: { type: "array", subType: "string", displayName: "Selected E/E architectures" },
   },
   events: {
+    filterStateChanged: { displayName: "Shared filter variables changed", parameterUpdateIds: ["filterState"] },
     populationsUpdated: { displayName: "Filtered populations updated", parameterUpdateIds: ["matchingVehicles", "matchingAssociations", "selectedProjects", "selectedStatuses", "selectedPlatforms", "selectedSilhs", "selectedSteps", "selectedAees"] },
     filtersApplied: { displayName: "Filters applied", parameterUpdateIds: ["filterState", "matchingVehicles", "matchingAssociations", "panelOpen", "selectedProjects", "selectedStatuses", "selectedPlatforms", "selectedSilhs", "selectedSteps", "selectedAees"] },
     closeFilters: { displayName: "Close filters modal", parameterUpdateIds: ["panelOpen"] },

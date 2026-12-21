@@ -22,6 +22,23 @@ const selectedFilterValues = (state: State) => ({
   selectedSteps: [...(state.rules.step?.values ?? [])],
   selectedAees: [...(state.rules.aee?.values ?? [])],
 });
+const selectionFields = { selectedProjects: "project", selectedStatuses: "status", selectedPlatforms: "plateform", selectedSilhs: "silh", selectedSteps: "step", selectedAees: "aee" } as const;
+type SelectionId = keyof typeof selectionFields;
+const selectionIds = Object.keys(selectionFields) as SelectionId[];
+const selectionKey = (values: readonly string[]) => JSON.stringify([...new Set(values)].sort());
+type SelectionBridge = {
+  incoming?: string; state?: State; pending: string[];
+  seen: Partial<Record<SelectionId, string>>;
+  echoes: Partial<Record<SelectionId, string[]>>;
+};
+function rememberSelectionExports(bridge: SelectionBridge, state: State) {
+  const values = selectedFilterValues(state);
+  for (const id of selectionIds) {
+    const key = selectionKey(values[id]);
+    const queue = bridge.echoes[id] ??= [];
+    if (!queue.includes(key)) queue.push(key);
+  }
+}
 const colors: Record<string, string> = { "Customer Usage": "#008553", "Functional Partial": "#c47b15", "Blocking Point": "#d34250", "Workshop Activities": "#aa7d45", "In transit / Shipment": "#417fda", "Flying Test": "#408e9c", "General Assembly": "#8796a2", "Scrapped": "#788489" };
 export function ChoiceList({ base, state, field, disabled, onChange, controls, beforeOptions }: { base: Vehicles; state: State; field: Field; disabled: boolean; onChange: (next: State) => void; controls?: ReactNode; beforeOptions?: ReactNode }) {
   const [search, setSearch] = useState("");
@@ -55,18 +72,62 @@ export function Widget() {
   const [countState, setCountState] = useState<{ key: string; vehicles?: number; associations?: number; error: string }>();
   const lastPublished = useRef<{ key: string; base: Vehicles }>();
   const publication = useRef(0);
+  const bridge = useRef<SelectionBridge>({ pending: [], seen: {}, echoes: {} });
+  const boundSelections = useMemo(() => ({
+    selectedProjects: p.selectedProjects, selectedStatuses: p.selectedStatuses,
+    selectedPlatforms: p.selectedPlatforms, selectedSilhs: p.selectedSilhs,
+    selectedSteps: p.selectedSteps, selectedAees: p.selectedAees,
+  }), [p.selectedProjects, p.selectedStatuses, p.selectedPlatforms, p.selectedSilhs, p.selectedSteps, p.selectedAees]);
   const snapshot = serialize(draft), active = p.panelOpen !== false, locked = busy || pending !== undefined;
   const currentCounts = countState?.key === snapshot ? countState : undefined;
   const counting = !currentCounts && !parsed.error, fault = parsed.error || error || currentCounts?.error;
   useEffect(() => { setDraft(parsed.state); setPrefix(parsed.state.rules.contremarque?.prefix ?? ""); setError(""); setPending(undefined); }, [parsed.state, p.panelOpen]);
   useEffect(() => {
-    if (!base || parsed.error || (parameters.state !== "loaded" && parameters.state !== "reloading")) return;
+    if (parsed.error || parameters.state !== "loaded") return;
+    const sync = bridge.current, incoming = serialize(parsed.state);
+    const jsonChanged = sync.incoming !== incoming;
+    if (jsonChanged) {
+      const acknowledged = sync.pending.indexOf(incoming);
+      if (acknowledged >= 0) sync.pending.splice(0, acknowledged + 1);
+      else sync.pending = []; // A new external JSON (including restored views) wins.
+      if (!sync.pending.length) sync.state = parsed.state;
+      sync.incoming = incoming;
+      rememberSelectionExports(sync, sync.state ?? parsed.state);
+    }
+    let next = sync.state ?? parsed.state;
+    for (const id of selectionIds) {
+      const values = boundSelections[id];
+      // Unbound/loading inputs are not a request to clear a selection.
+      if (!Array.isArray(values)) continue;
+      const key = selectionKey(values), previous = sync.seen[id];
+      sync.seen[id] = key;
+      const queue = sync.echoes[id] ??= [], echo = queue.indexOf(key);
+      if (echo >= 0) { queue.splice(echo, 1); continue; }
+      // JSON is authoritative on initialization and simultaneous/restored updates.
+      if (jsonChanged || previous === undefined || previous === key) continue;
+      const field = selectionFields[id];
+      if (key !== selectionKey(next.rules[field]?.values ?? [])) {
+        next = { ...next, rules: { ...next.rules } };
+        if (values.length) next.rules[field] = { values: [...new Set(values)] };
+        else delete next.rules[field];
+      }
+    }
+    if (serialize(next) !== serialize(sync.state ?? parsed.state)) {
+      sync.state = next;
+      const key = serialize(next);
+      sync.pending.push(key);
+      ++publication.current; // Invalidate queries for the previous selection immediately.
+      emitEvent("filterStateChanged", { parameterUpdates: { filterState: key } });
+    }
+  }, [parsed.state, parsed.error, parameters.state, emitEvent, boundSelections]);
+  useEffect(() => {
+    if (!base || parsed.error || bridge.current.pending.length || (parameters.state !== "loaded" && parameters.state !== "reloading")) return;
     const key = serialize(parsed.state);
     if (lastPublished.current?.key === key && lastPublished.current.base === base) return;
     let live = true;
     const revision = ++publication.current;
     const timer = window.setTimeout(() => {
-      resolveScope(base, parsed.state, LINKS).then(async scope => { if (!scope.associations) throw new Error("The vehicle–project association population is unavailable."); await counts(scope); if (live && revision === publication.current) { lastPublished.current = { key, base }; setError(""); emitEvent("populationsUpdated", { parameterUpdates: { matchingVehicles: scope.vehicles, matchingAssociations: scope.associations, ...selectedFilterValues(parsed.state) } }); } }).catch(reason => { if (live && revision === publication.current) setError(message(reason)); });
+      resolveScope(base, parsed.state, LINKS).then(async scope => { if (!scope.associations) throw new Error("The vehicle–project association population is unavailable."); await counts(scope); if (live && revision === publication.current) { lastPublished.current = { key, base }; setError(""); rememberSelectionExports(bridge.current, parsed.state); emitEvent("populationsUpdated", { parameterUpdates: { matchingVehicles: scope.vehicles, matchingAssociations: scope.associations, ...selectedFilterValues(parsed.state) } }); } }).catch(reason => { if (live && revision === publication.current) setError(message(reason)); });
     }, 250);
     return () => { live = false; clearTimeout(timer); };
   }, [base, parsed.state, parsed.error, emitEvent, parameters.state]);
@@ -83,7 +144,7 @@ export function Widget() {
     if (!base || locked || counting || fault) return;
     setBusy(true); setError("");
     const revision = ++publication.current;
-    try { const scope = await resolveScope(base, draft, LINKS); if (!scope.associations) throw new Error("The vehicle–project association population is unavailable."); await counts(scope); if (revision !== publication.current) return; lastPublished.current = { key: snapshot, base }; emitEvent("filtersApplied", { parameterUpdates: { filterState: snapshot, matchingVehicles: scope.vehicles, matchingAssociations: scope.associations, panelOpen: false, ...selectedFilterValues(draft) } }); if (snapshot !== serialize(parsed.state)) setPending(snapshot); }
+    try { const scope = await resolveScope(base, draft, LINKS); if (!scope.associations) throw new Error("The vehicle–project association population is unavailable."); await counts(scope); if (revision !== publication.current) return; lastPublished.current = { key: snapshot, base }; bridge.current.state = draft; if (snapshot !== bridge.current.incoming) bridge.current.pending.push(snapshot); rememberSelectionExports(bridge.current, draft); emitEvent("filtersApplied", { parameterUpdates: { filterState: snapshot, matchingVehicles: scope.vehicles, matchingAssociations: scope.associations, panelOpen: false, ...selectedFilterValues(draft) } }); if (snapshot !== serialize(parsed.state)) setPending(snapshot); }
     catch (reason) { setError(message(reason)); } finally { setBusy(false); }
   }
   function edit(field: Field) { setCategory(categoryOf(field)); if (categoryOf(field) === "Identification") setIdentity(field); else if (categoryOf(field) === "Vehicle attributes") setAttribute(field); else if (categoryOf(field) === "Vehicle usage") setUsageField(field); }

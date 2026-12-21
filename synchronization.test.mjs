@@ -78,3 +78,75 @@ test("closed modal exports all six selections, preserves missing markers, and cl
     assert.deepEqual(JSON.parse(JSON.stringify(h.events[1].updates[output])), []);
   }
 });
+
+const jsonEvents = h => h.events.filter(event => event.id === "filterStateChanged");
+const readJson = event => JSON.parse(event.updates.filterState);
+
+test("initial empty, undefined and late bindings do not erase saved JSON", async () => {
+  const h = harness(), p = h.context.parameters.values;
+  p.filterState = JSON.stringify({ version: 1, query: "saved", rules: { project: { values: ["J4U"] } } });
+  p.selectedProjects = [];
+  h.render(); assert.equal(jsonEvents(h).length, 0);
+  p.selectedStatuses = []; h.render(); assert.equal(jsonEvents(h).length, 0);
+  h.queries.at(-1).resolve({ vehicles: "v", associations: "a" }); await settle();
+  Object.assign(p, h.events.at(-1).updates); h.render();
+  assert.equal(jsonEvents(h).length, 0, "own exports must not loop back to JSON");
+  p.selectedProjects = undefined; h.render();
+  assert.equal(jsonEvents(h).length, 0, "undefined is never a clear request");
+});
+
+test("native changes merge all six fields, preserve other criteria/dates, and clear explicitly", () => {
+  const h = harness(), p = h.context.parameters.values;
+  const original = { version: 1, query: "VIN", rules: { configuration: { values: ["22.25"] }, usageDetail: { values: ["Fleet A"] } }, configuration: { mode: "date", date: "2026-12-01" }, usage: { mode: "date", date: "2026-11-01" } };
+  p.filterState = JSON.stringify(original);
+  const mapping = { selectedProjects: "project", selectedStatuses: "status", selectedPlatforms: "plateform", selectedSilhs: "silh", selectedSteps: "step", selectedAees: "aee" };
+  for (const id of Object.keys(mapping)) p[id] = [];
+  h.render();
+  for (const [id, field] of Object.entries(mapping)) {
+    p[id] = [field]; h.render();
+  }
+  let state = readJson(jsonEvents(h).at(-1));
+  for (const field of Object.values(mapping)) assert.deepEqual(state.rules[field].values, [field]);
+  assert.equal(state.query, original.query);
+  assert.deepEqual(state.configuration, original.configuration); assert.deepEqual(state.usage, original.usage);
+  assert.deepEqual(state.rules.configuration, original.rules.configuration); assert.deepEqual(state.rules.usageDetail, original.rules.usageDetail);
+  p.filterState = JSON.stringify(state); h.render();
+  p.selectedProjects = []; h.render();
+  state = readJson(jsonEvents(h).at(-1));
+  assert.equal(state.rules.project, undefined); assert.deepEqual(state.rules.status.values, ["status"]);
+  const count = jsonEvents(h).length;
+  p.selectedStatuses = ["status", "status"]; h.render();
+  assert.equal(jsonEvents(h).length, count, "duplicates and ordering are not changes");
+});
+
+test("delayed export echoes do not overwrite native edits; intermediate JSON acknowledgements preserve newer edits", async () => {
+  const h = harness(), p = h.context.parameters.values;
+  p.selectedProjects = []; p.selectedStatuses = []; h.render();
+  p.filterState = JSON.stringify({ version: 1, query: "", rules: { project: { values: ["A"] } } });
+  h.render(); h.queries.at(-1).resolve({ vehicles: "v", associations: "a" }); await settle();
+  p.selectedProjects = ["B"]; h.render();
+  const first = jsonEvents(h).at(-1);
+  p.selectedStatuses = ["Blocking Point"]; h.render();
+  const second = jsonEvents(h).at(-1);
+  assert.deepEqual(readJson(second).rules.project.values, ["B"]);
+  p.selectedProjects = ["A"]; h.render(); // delayed echo from central publication
+  assert.equal(jsonEvents(h).length, 2);
+  p.filterState = first.updates.filterState; h.render();
+  p.selectedSteps = []; h.render(); // newly initialized binding is not a clear
+  p.selectedStatuses = ["Customer Usage"]; h.render();
+  const latest = readJson(jsonEvents(h).at(-1));
+  assert.deepEqual(latest.rules.project.values, ["B"]);
+  assert.deepEqual(latest.rules.status.values, ["Customer Usage"]);
+  p.filterState = second.updates.filterState; h.render();
+  assert.equal(jsonEvents(h).length, 3);
+});
+
+test("restored JSON wins over simultaneous array defaults and exported empty echoes do not clear it", async () => {
+  const h = harness(), p = h.context.parameters.values;
+  p.selectedProjects = []; h.render();
+  h.queries[0].resolve({ vehicles: "v", associations: "a" }); await settle();
+  p.filterState = JSON.stringify({ version: 1, query: "", rules: { project: { values: ["restored"] } } });
+  p.selectedProjects = ["stale native value"]; h.render();
+  p.selectedProjects = []; h.render(); // empty echo from original publication
+  assert.equal(jsonEvents(h).length, 0);
+});
