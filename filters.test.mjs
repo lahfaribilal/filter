@@ -7,9 +7,12 @@ const require = createRequire(import.meta.url);
 const ts = require(process.env.TYPESCRIPT_PATH || "typescript");
 const code = ts.transpileModule(fs.readFileSync(process.env.FILTERS_SOURCE || new URL("./filters.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
 const module = { exports: {} };
+const stateModule = { exports: {} };
+vm.runInNewContext(ts.transpileModule(fs.readFileSync(new URL("./filter-state.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText,
+  { module: stateModule, exports: stateModule.exports, structuredClone });
 let usageRoot, detectionRoot;
 const testClient = type => type.apiName === "detection" ? detectionRoot : usageRoot;
-vm.runInNewContext(code, { module, exports: module.exports, structuredClone, window: { location: { origin: "https://test.invalid" } }, require: name => name === "../client.js" ? { client: testClient } : name === "@osdk/client" ? { createClient: () => testClient } : name === "@osdk/widget.client" ? { createFoundryWidgetTokenProvider: () => ({}) } : { $ontologyRid: "test", VmswAndHwConfiguration: { apiName: "usage" }, ConfigurationManagementConfDetectionTimeline: { apiName: "detection" } } });
+vm.runInNewContext(code, { module, exports: module.exports, structuredClone, window: { location: { origin: "https://test.invalid" } }, require: name => name === "./filter-state" ? stateModule.exports : name === "../client.js" ? { client: testClient } : name === "@osdk/client" ? { createClient: () => testClient } : name === "@osdk/widget.client" ? { createFoundryWidgetTokenProvider: () => ({}) } : { $ontologyRid: "test", VmswAndHwConfiguration: { apiName: "usage" }, ConfigurationManagementConfDetectionTimeline: { apiName: "detection" } } });
 const f = module.exports;
 const plain = value => JSON.parse(JSON.stringify(value));
 test("missing values serialize explicitly and remain distinct from no selection", () => {

@@ -1,18 +1,51 @@
 # Vehicle Management filter center
 
-One filter-only widget inside a native Workshop **modal overlay**. Existing Grid/Table, navigation and Actions stay native. This is an independent Git repository.
+Two widgets in one widget set: the central filter inside a native Workshop **modal overlay**, and a small applied-filter summary above the Home Grid/Table. Existing Grid/Table, navigation and Actions stay native. This is an independent Git repository.
 
 ## Production files
 
-Copy these five runtime files together into the existing Foundry scaffold and register `index.html` with the host widget Vite setup:
+The central filter uses these six runtime files in the existing Foundry scaffold; register `index.html` with the host widget Vite setup:
 
-- `filters.ts`: own Foundry client, rule state, queries, choices and counts.
+- `filter-state.ts`: shared pure JSON parser, labels and rule helpers, with no OSDK client.
+- `filters.ts`: own Foundry client, queries, choices and counts; re-exports the shared state helpers for existing consumers.
 - `main.config.ts`: Workshop bindings and events.
 - `main.tsx`: unified modal; no separate bar/panel modes.
 - `widget.css`: modal layout, responsive columns and internal scrolling.
 - `index.html`: widget entry.
 
 Uses existing React/OSDK dependencies and generated `@custom-widget/sdk`. Generated types must include Main, By Project, **`VmswAndHwConfiguration`** (display name Vehicle Usage History), and **`ConfigurationManagementConfDetectionTimeline`** (actual detection events, not the similarly named Gantt resource object). Confirmed links: Main → `vehicleManagementByProjectTable1s`, By Project → `vmVehicleManagementMain`, Usage History → `vmVehicleManagementMain`.
+
+## Applied-filter summary — production addition
+
+Copy these seven files together into the same production directory as the existing central filter:
+
+1. `filter-state.ts` — new shared state helpers.
+2. `filters.ts` — updated to import/re-export those helpers; query behavior unchanged.
+3. `applied-filters.ts` — summary labels, removal and host-acknowledgement handling.
+4. `summary.config.ts` — one JSON parameter and two events.
+5. `summary.tsx` — compact React chip strip.
+6. `summary.css` — blue Home theme, wrapping chips and selection details.
+7. `summary.html` — additional widget entry.
+
+Keep the central widget's other files and bindings. Add `summary.html` to the **existing** Vite `build.rollupOptions.input`, retaining every current entry. For example, if these HTML files live at the scaffold root:
+
+```ts
+input: ["./index.html", "./summary.html"],
+```
+
+If production places them under `src/`, use those actual paths instead. Do not replace the production Vite configuration. Registering another HTML entry is the [official additional-widget workflow](https://www.palantir.com/docs/foundry/custom-widgets/additional-widget).
+
+After publishing, add **Vehicle filters — applied summary** above the Home Grid/Table:
+
+- Bind its only parameter, `filterState`, to the existing writable **`sharedFilterState`** string.
+- `filterStateChanged`: retain the automatic parameter update; no native Workshop action and no redundant Set variable.
+- `openFilters`: bind to **Open overlay → the existing Vehicle Filters overlay**, using the same actions as the current native Filter Vehicles button. Ensure the existing Boolean bound to central `panelOpen` becomes `true` when opening; retain the working close bindings. The strip does not need that Boolean as another parameter.
+- Keep the **central** instance eagerly mounted and never unmounted: it remains the only population resolver. The strip neither fetches objects nor writes the result sets or six arrays; central publishes those after observing changed JSON.
+- Allow sufficient vertical height for wrapped chips and optional selection details in the host layout (start around 160–200 px and test the actual width). The strip itself is compact when empty. Expanded details scroll internally. It does not assume access to parent iframe sizing.
+
+Each chip represents one whole field (OR selections collapse into the first label plus `+N`). Clicking it reveals all selected values; × removes that field including its prefix. Query and the two assessment dates have separate chips. Removing a date resets its assessment mode to current/latest while preserving its selected values and the other date. Clear all resets the complete shared filter state. Only applied JSON is shown, never the modal's draft. Invalid/unbound JSON disables edits rather than clearing existing state. Rapid removals are cumulative while host acknowledgements arrive; external restored state replaces the summary.
+
+Focused checks: `summary.test.mjs`, plus the existing resolver and synchronization tests. The full generated-SDK lint/build and live Workshop sizing/event validation remain production checks; this source repository has no standalone package scaffold.
 
 ## Workshop integration / migration
 
